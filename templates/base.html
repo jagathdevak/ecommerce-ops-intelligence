@@ -1,41 +1,428 @@
-{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ system_name }} — Skeleton</title>
-    <link rel="stylesheet" href="{% static 'css/main.css' %}">
+    <title>Operations Intelligence & Decision Support System</title>
+    <style>
+        :root {
+            --bg: #090e1a;
+            --surface: rgba(22, 32, 50, 0.86);
+            --surface-alt: rgba(10, 16, 28, 0.9);
+            --border: rgba(56, 189, 248, 0.16);
+            --border-hover: rgba(56, 189, 248, 0.42);
+            --text: #f1f5f9;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --success: #22c55e;
+            --warn: #f59e0b;
+            --danger: #ef4444;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        @keyframes ambientDrift {
+            0% {
+                transform: translate3d(-3%, -2%, 0) scale(1);
+            }
+            50% {
+                transform: translate3d(3%, 2%, 0) scale(1.06);
+            }
+            100% {
+                transform: translate3d(-3%, -2%, 0) scale(1);
+            }
+        }
+
+        @keyframes pulseDot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.55; transform: scale(1.25); }
+        }
+
+        @keyframes fadeSlideIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+            min-height: 100vh;
+            width: 100%;
+            padding: 1.5rem 2rem;
+            position: relative;
+            overflow-x: hidden;
+        }
+
+        /* Pure CSS slow, calm ambient aurora background (zero JS) */
+        body::before {
+            content: "";
+            position: fixed;
+            inset: -15%;
+            z-index: -1;
+            pointer-events: none;
+            background:
+                radial-gradient(circle at 18% 22%, rgba(56, 189, 248, 0.11), transparent 42%),
+                radial-gradient(circle at 82% 28%, rgba(34, 197, 94, 0.08), transparent 45%),
+                radial-gradient(circle at 50% 85%, rgba(99, 102, 241, 0.09), transparent 48%);
+            animation: ambientDrift 22s ease-in-out infinite;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 100%;
+        }
+
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            padding-bottom: 1.15rem;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 1.5rem;
+        }
+        header h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.01em; }
+        .subtitle { color: var(--muted); font-size: 0.9rem; }
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.55rem;
+            background: var(--surface);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border);
+            padding: 0.5rem 0.95rem;
+            border-radius: 999px;
+            font-size: 0.84rem;
+        }
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--success);
+            animation: pulseDot 3.2s ease-in-out infinite;
+        }
+        .admin-link {
+            color: var(--accent);
+            text-decoration: none;
+            font-weight: 600;
+            margin-left: 0.75rem;
+            transition: opacity 0.2s ease;
+        }
+        .admin-link:hover { opacity: 0.8; }
+
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 1.1rem;
+            margin-bottom: 1.5rem;
+        }
+        @media (max-width: 1150px) {
+            .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+        }
+
+        .card {
+            background: var(--surface);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 1.25rem;
+            transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+        }
+        .card:hover {
+            border-color: var(--border-hover);
+            transform: translateY(-2px);
+            box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+        }
+
+        .kpi-label {
+            color: var(--muted);
+            font-size: 0.78rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        .kpi-value {
+            font-size: 1.75rem;
+            font-weight: 700;
+            margin: 0.3rem 0;
+        }
+        .kpi-sub { font-size: 0.83rem; color: var(--muted); }
+        .text-success { color: var(--success); }
+        .text-warn { color: var(--warn); }
+        .text-danger { color: var(--danger); }
+
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1.15fr 0.85fr;
+            gap: 1.25rem;
+            margin-bottom: 1.5rem;
+        }
+        @media (max-width: 960px) {
+            .main-grid { grid-template-columns: 1fr; }
+        }
+
+        h2 {
+            font-size: 1.06rem;
+            margin-bottom: 0.85rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .agent-form {
+            display: flex;
+            gap: 0.65rem;
+            margin-bottom: 0.85rem;
+        }
+        .agent-input {
+            flex: 1;
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            padding: 0.7rem 0.9rem;
+            font-size: 0.93rem;
+            transition: border-color 0.2s ease;
+        }
+        .agent-input:focus { outline: none; border-color: var(--accent); }
+
+        .btn-primary {
+            background: var(--accent);
+            color: #090e1a;
+            border: none;
+            border-radius: 8px;
+            padding: 0.7rem 1.25rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.18s ease, filter 0.18s ease;
+        }
+        .btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+        .chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-bottom: 1rem;
+        }
+        .chip {
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            color: var(--muted);
+            border-radius: 999px;
+            padding: 0.34rem 0.78rem;
+            font-size: 0.78rem;
+            cursor: pointer;
+            transition: border-color 0.2s ease, color 0.2s ease, transform 0.18s ease;
+        }
+        .chip:hover {
+            border-color: var(--accent);
+            color: var(--text);
+            transform: translateY(-1px);
+        }
+
+        .agent-output {
+            background: var(--surface-alt);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 1rem;
+            animation: fadeSlideIn 0.35s ease;
+        }
+        .agent-meta {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-bottom: 0.65rem;
+            font-size: 0.76rem;
+        }
+        .badge {
+            padding: 0.2rem 0.6rem;
+            border-radius: 6px;
+            font-weight: 600;
+            background: rgba(56, 189, 248, 0.15);
+            color: var(--accent);
+        }
+        .badge-warn { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+        pre.answer-text {
+            white-space: pre-wrap;
+            font-family: inherit;
+            font-size: 0.91rem;
+            color: var(--text);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.88rem;
+        }
+        th, td {
+            text-align: left;
+            padding: 0.65rem 0.6rem;
+            border-bottom: 1px solid var(--border);
+        }
+        th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+        tbody tr { transition: background-color 0.18s ease; }
+        tbody tr:hover { background-color: rgba(56, 189, 248, 0.05); }
+        .empty-note { color: var(--muted); font-size: 0.88rem; padding: 0.5rem 0; }
+    </style>
 </head>
 <body>
-    <main class="skeleton-container">
-        <header class="skeleton-header">
-            <span class="badge">{{ architecture_stage }}</span>
-            <h1>{{ system_name }}</h1>
-            <p class="subtitle">Foundational Modular Monolith Architecture Verification</p>
-        </header>
+<div class="container">
+    <header>
+        <div>
+            <h1>E-Commerce Operations Intelligence</h1>
+            <p class="subtitle">Decision Support & Read-Only Local Operations Analyst</p>
+        </div>
+        <div class="status-pill">
+            <span class="dot"></span>
+            <span>Core Infrastructure Status: <strong>{% if database_connected %}Online{% else %}Offline{% endif %}</strong></span>
+            <a class="admin-link" href="/admin/">Admin Panel →</a>
+        </div>
+    </header>
 
-        <section class="status-card">
-            <h2>Core Infrastructure Status</h2>
-            <ul>
-                <li><strong>Database Engine:</strong> {{ database_engine }}</li>
-                <li>
-                    <strong>Database Connection:</strong>
-                    {% if database_connected %}
-                        <span class="status-ok">Connected</span>
-                    {% else %}
-                        <span class="status-err">Disconnected</span>
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+        <div class="card">
+            <div class="kpi-label">Total Valid Revenue</div>
+            <div class="kpi-value">${{ financials.total_revenue }}</div>
+            <div class="kpi-sub">{{ financials.order_count }} valid orders • {{ financials.units_sold }} units</div>
+        </div>
+        <div class="card">
+            <div class="kpi-label">Gross Profit & Margin</div>
+            <div class="kpi-value text-success">${{ financials.gross_profit }}</div>
+            <div class="kpi-sub">{{ financials.gross_margin_pct }}% gross margin (COGS: ${{ financials.total_cogs }})</div>
+        </div>
+        <div class="card">
+            <div class="kpi-label">Average Order Value</div>
+            <div class="kpi-value">${{ financials.avg_order_value }}</div>
+            <div class="kpi-sub">Excludes cancelled & returned orders</div>
+        </div>
+        <div class="card">
+            <div class="kpi-label">Delivery SLA & Backlog</div>
+            <div class="kpi-value">{{ sla.avg_delivery_hours }} hrs</div>
+            <div class="kpi-sub">{{ sla.delivered_count }} delivered • {{ sla.backlog_count }} open backlog</div>
+        </div>
+        <div class="card">
+            <div class="kpi-label">Low-Stock Reorder Alerts</div>
+            <div class="kpi-value {% if low_stock_count > 0 %}text-warn{% else %}text-success{% endif %}">
+                {{ low_stock_count }} SKU{{ low_stock_count|pluralize }}
+            </div>
+            <div class="kpi-sub">At or below reorder threshold</div>
+        </div>
+    </section>
+
+    <!-- Main Interactive Workspace -->
+    <section class="main-grid">
+        <!-- Left: AI Operations Analyst Console -->
+        <div class="card" id="analyst-console">
+            <h2>
+                <span>Operations Analyst Agent (Read-Only)</span>
+                <span class="badge">Local Rule-Based Engine</span>
+            </h2>
+            <form method="post" action="#analyst-console" class="agent-form" id="agentForm">
+                {% csrf_token %}
+                <input
+                    type="text"
+                    name="question"
+                    id="questionInput"
+                    class="agent-input"
+                    placeholder="Ask about revenue, low stock, order status, top products, or SKU..."
+                    value="{{ question }}"
+                    required
+                >
+                <button type="submit" class="btn-primary">Ask Analyst</button>
+            </form>
+
+            <div class="chips">
+                {% for prompt in sample_prompts %}
+                <button
+                    type="button"
+                    class="chip"
+                    onclick="document.getElementById('questionInput').value = this.textContent.trim(); document.getElementById('agentForm').submit();"
+                >{{ prompt }}</button>
+                {% endfor %}
+            </div>
+
+            {% if agent_response %}
+            <div class="agent-output">
+                <div class="agent-meta">
+                    <span class="badge {% if agent_response.is_fallback %}badge-warn{% endif %}">
+                        Status: {{ agent_response.status }}
+                    </span>
+                    {% if agent_response.tool_used %}
+                    <span class="badge">Tool: {{ agent_response.tool_used }}</span>
                     {% endif %}
-                </li>
-                <li><strong>Debug Mode:</strong> {{ debug_mode }}</li>
-                <li>
-                    <strong>Active Domain Modules:</strong>
-                    {% for module in registered_modules %}
-                        <code>{{ module }}</code>
+                </div>
+                <pre class="answer-text">{{ agent_response.answer }}</pre>
+            </div>
+            {% else %}
+            <div class="agent-output">
+                <pre class="answer-text">Select a sample prompt above or type a question to query live revenue, inventory levels, reorder deficits, fulfillment SLAs, return rates, or customer segments.</pre>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Right: Category Performance -->
+        <div class="card">
+            <h2>Category Revenue & Profit</h2>
+            {% if categories %}
+            <table>
+                <thead>
+                    <tr>
+                        <th>Category</th>
+                        <th>Units</th>
+                        <th>Revenue</th>
+                        <th>Gross Profit</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for cat in categories %}
+                    <tr>
+                        <td><strong>{{ cat.category_name }}</strong></td>
+                        <td>{{ cat.units_sold }}</td>
+                        <td>${{ cat.revenue }}</td>
+                        <td class="text-success">${{ cat.gross_profit }}</td>
+                    </tr>
                     {% endfor %}
-                </li>
-            </ul>
-        </section>
-    </main>
+                </tbody>
+            </table>
+            {% else %}
+            <p class="empty-note">No category sales recorded yet. Run <code>python manage.py seed_demo_data</code> to populate sample data.</p>
+            {% endif %}
+        </div>
+    </section>
+
+    <!-- Bottom: Low-Stock Reorder Alerts Table -->
+    <section class="card">
+        <h2>Low-Stock Reorder Watchlist</h2>
+        {% if low_stock_items %}
+        <table>
+            <thead>
+                <tr>
+                    <th>SKU</th>
+                    <th>Product</th>
+                    <th>On Hand</th>
+                    <th>Reorder Point</th>
+                    <th>Safety Stock</th>
+                    <th>Supplier (Lead Time)</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in low_stock_items %}
+                <tr>
+                    <td><code>{{ item.product.sku }}</code></td>
+                    <td>{{ item.product.name }}</td>
+                    <td class="text-danger"><strong>{{ item.quantity_on_hand }}</strong></td>
+                    <td>{{ item.reorder_point }}</td>
+                    <td>{{ item.safety_stock }}</td>
+                    <td>{{ item.product.supplier.name }} ({{ item.product.supplier.lead_time_days }}d)</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">All active products are currently above their reorder thresholds.</p>
+        {% endif %}
+    </section>
+</div>
 </body>
 </html>
