@@ -40,6 +40,8 @@ INSTALLED_APPS = [
     "apps.core.apps.CoreConfig",
     "apps.catalog.apps.CatalogConfig",
     "apps.inventory.apps.InventoryConfig",
+    "apps.orders.apps.OrdersConfig",
+
 ]
 
 # 5. MIDDLEWARE PIPELINE (Request/Response security & session hooks)
