@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     # Project A domain modules
     "apps.core.apps.CoreConfig",
     "apps.catalog.apps.CatalogConfig",
+    "apps.inventory.apps.InventoryConfig",
 ]
 
 # 5. MIDDLEWARE PIPELINE (Request/Response security & session hooks)
