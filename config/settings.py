@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "apps.inventory.apps.InventoryConfig",
     "apps.orders.apps.OrdersConfig",
     "apps.analytics.apps.AnalyticsConfig",
+    "apps.ai_agent.apps.AiAgentConfig",
 
 ]
 
