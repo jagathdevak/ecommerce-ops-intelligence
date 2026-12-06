@@ -8,7 +8,8 @@ from django.utils import timezone
 from apps.catalog.models import Category, Product, Supplier
 from apps.inventory.models import InventoryRecord, StockMovement
 from apps.orders.models import Customer, Order, OrderItem
-
+from apps.inventory.services import InsufficientStockError
+from apps.orders.services import create_order_with_items, transition_order_status
 
 class Stage2SchemaIntegrityTests(TestCase):
     """Verifies cross-module relationships, decimal precision, and PROTECT constraints."""
@@ -66,3 +67,62 @@ class Stage2SchemaIntegrityTests(TestCase):
     def test_protect_prevents_deleting_referenced_product_or_supplier(self):
         with self.assertRaises(ProtectedError):
             self.supplier.delete()
+class OrderFulfillmentServiceTests(TestCase):
+    """Verifies transactional order creation, rollback on stockout, and return restocking."""
+
+    def setUp(self):
+        category = Category.objects.create(name="Monitors", slug="monitors")
+        supplier = Supplier.objects.create(name="DisplayTech", lead_time_days=6)
+        self.monitor = Product.objects.create(
+            sku="SKU-MON-01",
+            name="27-inch IPS Monitor",
+            category=category,
+            supplier=supplier,
+            unit_cost=Decimal("150.00"),
+            selling_price=Decimal("249.99"),
+        )
+        self.inventory = InventoryRecord.objects.create(
+            product=self.monitor,
+            quantity_on_hand=10,
+            reorder_point=3,
+            safety_stock=2,
+        )
+        self.customer = Customer.objects.create(
+            customer_code="CUST-002",
+            full_name="Diya Menon",
+            email="diya@example.com",
+            region="South",
+        )
+
+    def test_create_order_deducts_stock_and_snapshots_prices(self):
+        order = create_order_with_items(
+            order_number="ORD-2026-0100",
+            customer=self.customer,
+            line_items=[{"product": self.monitor, "quantity": 3}],
+        )
+
+        self.inventory.refresh_from_db()
+        self.assertEqual(self.inventory.quantity_on_hand, 7)
+
+        # Even if product price rises later, OrderItem preserves the price at sale
+        self.monitor.selling_price = Decimal("299.99")
+        self.monitor.save()
+        saved_item = order.items.first()
+        self.assertEqual(saved_item.unit_price_at_sale, Decimal("249.99"))
+
+        # Returning the order restores the 3 units back into inventory
+        transition_order_status(order, Order.Status.RETURNED)
+        self.inventory.refresh_from_db()
+        self.assertEqual(self.inventory.quantity_on_hand, 10)
+
+    def test_order_rolls_back_completely_when_stock_is_insufficient(self):
+        with self.assertRaises(InsufficientStockError):
+            create_order_with_items(
+                order_number="ORD-2026-0101",
+                customer=self.customer,
+                line_items=[{"product": self.monitor, "quantity": 50}],
+            )
+
+        self.assertEqual(Order.objects.filter(order_number="ORD-2026-0101").count(), 0)
+        self.inventory.refresh_from_db()
+        self.assertEqual(self.inventory.quantity_on_hand, 10)
