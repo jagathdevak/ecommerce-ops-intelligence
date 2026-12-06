@@ -1,0 +1,41 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ system_name }} — Skeleton</title>
+    <link rel="stylesheet" href="{% static 'css/main.css' %}">
+</head>
+<body>
+    <main class="skeleton-container">
+        <header class="skeleton-header">
+            <span class="badge">{{ architecture_stage }}</span>
+            <h1>{{ system_name }}</h1>
+            <p class="subtitle">Foundational Modular Monolith Architecture Verification</p>
+        </header>
+
+        <section class="status-card">
+            <h2>Core Infrastructure Status</h2>
+            <ul>
+                <li><strong>Database Engine:</strong> {{ database_engine }}</li>
+                <li>
+                    <strong>Database Connection:</strong>
+                    {% if database_connected %}
+                        <span class="status-ok">Connected</span>
+                    {% else %}
+                        <span class="status-err">Disconnected</span>
+                    {% endif %}
+                </li>
+                <li><strong>Debug Mode:</strong> {{ debug_mode }}</li>
+                <li>
+                    <strong>Active Domain Modules:</strong>
+                    {% for module in registered_modules %}
+                        <code>{{ module }}</code>
+                    {% endfor %}
+                </li>
+            </ul>
+        </section>
+    </main>
+</body>
+</html>
