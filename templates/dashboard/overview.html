@@ -1,0 +1,291 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Overview — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}E-Commerce Operations Intelligence{% endblock %}
+{% block page_subtitle %}Executive KPI Overview & Read-Only Local Operations Analyst{% endblock %}
+
+{% block content %}
+<!-- 6 Clickable Executive KPI Cards -->
+<section class="kpi-grid">
+    <a href="{% url 'core:sales_revenue' %}" class="card kpi-link" data-kpi="revenue">
+        <div class="kpi-label">Total Valid Revenue</div>
+        <div class="kpi-value">${{ financials.total_revenue }}</div>
+        <div class="kpi-sub">{{ financials.order_count }} valid orders • {{ financials.units_sold }} units →</div>
+    </a>
+    <a href="{% url 'core:profitability' %}" class="card kpi-link" data-kpi="profit">
+        <div class="kpi-label">Gross Profit & Margin</div>
+        <div class="kpi-value text-success">${{ financials.gross_profit }}</div>
+        <div class="kpi-sub">{{ financials.gross_margin_pct }}% gross margin (COGS: ${{ financials.total_cogs }}) →</div>
+    </a>
+    <a href="{% url 'core:sales_revenue' %}" class="card kpi-link" data-kpi="aov">
+        <div class="kpi-label">Average Order Value</div>
+        <div class="kpi-value">${{ financials.avg_order_value }}</div>
+        <div class="kpi-sub">Excludes cancelled & returned orders →</div>
+    </a>
+    <a href="{% url 'core:orders_fulfilment' %}" class="card kpi-link" data-kpi="sla">
+        <div class="kpi-label">Delivery SLA & Orders</div>
+        <div class="kpi-value">{{ sla.avg_delivery_hours }} hrs</div>
+        <div class="kpi-sub">{{ sla.delivered_count }} delivered • {{ sla.backlog_count }} backlog →</div>
+    </a>
+    <a href="{% url 'core:inventory_intelligence' %}" class="card kpi-link" data-kpi="inventory">
+        <div class="kpi-label">Low-Stock Reorder Alerts</div>
+        <div class="kpi-value {% if low_stock_count > 0 %}text-warn{% else %}text-success{% endif %}">
+            {{ low_stock_count }} SKU{{ low_stock_count|pluralize }}
+        </div>
+        <div class="kpi-sub">At or below reorder threshold →</div>
+    </a>
+    <a href="{% url 'core:returns_analysis' %}" class="card kpi-link" data-kpi="returns">
+        <div class="kpi-label">Order Return Rate</div>
+        <div class="kpi-value {% if returns.return_rate_pct > 0 %}text-warn{% else %}text-success{% endif %}">
+            {{ returns.return_rate_pct }}%
+        </div>
+        <div class="kpi-sub">{{ returns.returned_count }} returned of {{ returns.non_cancelled_count }} active →</div>
+    </a>
+</section>
+
+<!-- Visual Analytics & Category Performance Row -->
+<section class="two-col-grid">
+    <!-- Left: Chart.js Revenue vs Gross Profit Visualisation -->
+    <div class="card">
+        <h2>
+            <span>Revenue vs. Gross Profit by Category</span>
+            <a href="{% url 'core:profitability' %}" class="badge" style="text-decoration: none;">Margin View →</a>
+        </h2>
+        {% if revenue_profit_chart.has_data %}
+        <div style="position: relative; height: 245px; width: 100%;">
+            <canvas id="overviewRevProfitChart" aria-label="Revenue versus Gross Profit by Category"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No valid order revenue recorded yet. Chart will populate once orders exist.</p>
+        {% endif %}
+    </div>
+
+    <!-- Right: Category Performance Table -->
+    <div class="card">
+        <h2>
+            <span>Category Revenue & Profit</span>
+            <a href="{% url 'core:products_categories' %}" class="badge" style="text-decoration: none;">Catalog →</a>
+        </h2>
+        {% if categories %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Category</th>
+                    <th>Units</th>
+                    <th>Revenue</th>
+                    <th>Gross Profit</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for cat in categories %}
+                <tr>
+                    <td><strong>{{ cat.category_name }}</strong></td>
+                    <td>{{ cat.units_sold }}</td>
+                    <td>${{ cat.revenue }}</td>
+                    <td class="text-success">${{ cat.gross_profit }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No category sales recorded yet. Run <code>python manage.py seed_demo_data</code> to populate sample data.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Interactive Analyst & Recent Orders Row -->
+<section class="main-grid">
+    <!-- Left: AI Operations Analyst Console -->
+    <div class="card" id="analyst-console">
+        <h2>
+            <span>Operations Analyst Agent (Read-Only)</span>
+            <a href="{% url 'core:ai_analyst' %}" class="badge" style="text-decoration: none;">Full Workspace →</a>
+        </h2>
+        <form method="post" action="#analyst-console" class="agent-form" id="agentForm">
+            {% csrf_token %}
+            <input
+                type="text"
+                name="question"
+                id="questionInput"
+                class="agent-input"
+                placeholder="Ask about revenue, low stock, order status, top products, or SKU..."
+                value="{{ question }}"
+                required
+            >
+            <button type="submit" class="btn-primary">Ask Analyst</button>
+        </form>
+
+        <div class="chips">
+            {% for prompt in sample_prompts %}
+            <button
+                type="button"
+                class="chip"
+                onclick="document.getElementById('questionInput').value = this.textContent.trim(); document.getElementById('agentForm').submit();"
+            >{{ prompt }}</button>
+            {% endfor %}
+        </div>
+
+        {% if agent_response %}
+        <div class="agent-output">
+            <div class="agent-meta">
+                <span class="badge {% if agent_response.is_fallback %}badge-warn{% endif %}">
+                    Status: {{ agent_response.status }}
+                </span>
+                {% if agent_response.tool_used %}
+                <span class="badge">Tool: {{ agent_response.tool_used }}</span>
+                {% endif %}
+            </div>
+            <pre class="answer-text">{{ agent_response.answer }}</pre>
+        </div>
+        {% else %}
+        <div class="agent-output">
+            <pre class="answer-text">Select a sample prompt above or type a question to query live revenue, inventory levels, reorder deficits, fulfillment SLAs, return rates, or customer segments.</pre>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Right: Recent Orders Summary (Non-PII) -->
+    <div class="card">
+        <h2>
+            <span>Recent Orders Summary</span>
+            <a href="{% url 'core:orders_fulfilment' %}" class="badge" style="text-decoration: none;">All Orders →</a>
+        </h2>
+        {% if recent_orders %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Order Ref</th>
+                    <th>Date</th>
+                    <th>Status</th>
+                    <th>Items</th>
+                    <th>Order Value</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ord in recent_orders %}
+                <tr>
+                    <td><code>{{ ord.order_number }}</code></td>
+                    <td>{{ ord.ordered_at|date:"M d, Y" }}</td>
+                    <td>
+                        <span class="badge {% if ord.status == 'RETURNED' or ord.status == 'CANCELLED' %}badge-warn{% elif ord.status == 'DELIVERED' %}badge-success{% endif %}">
+                            {{ ord.status_label }}
+                        </span>
+                    </td>
+                    <td>{{ ord.item_units }}</td>
+                    <td><strong>${{ ord.order_value }}</strong></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No orders recorded in the database yet.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Bottom: Low-Stock Reorder Alerts Table -->
+<section class="card">
+    <h2>
+        <span>Low-Stock Reorder Watchlist</span>
+        <a href="{% url 'core:inventory_intelligence' %}" class="badge" style="text-decoration: none;">Inventory Intelligence →</a>
+    </h2>
+    {% if low_stock_items %}
+    <table>
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Product</th>
+                <th>On Hand</th>
+                <th>Reorder Point</th>
+                <th>Safety Stock</th>
+                <th>Supplier (Lead Time)</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in low_stock_items %}
+            <tr>
+                <td><code>{{ item.product.sku }}</code></td>
+                <td>{{ item.product.name }}</td>
+                <td class="text-danger"><strong>{{ item.quantity_on_hand }}</strong></td>
+                <td>{{ item.reorder_point }}</td>
+                <td>{{ item.safety_stock }}</td>
+                <td>{{ item.product.supplier.name }} ({{ item.product.supplier.lead_time_days }}d)</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">All active products are currently above their reorder thresholds.</p>
+    {% endif %}
+</section>
+
+{{ revenue_profit_chart|json_script:"overview-rev-profit-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("overview-rev-profit-data");
+    const canvas = document.getElementById("overviewRevProfitChart");
+    if (!payloadEl || !canvas || typeof Chart === "undefined") return;
+
+    const chartData = JSON.parse(payloadEl.textContent);
+    if (!chartData.has_data) return;
+
+    new Chart(canvas, {
+        type: "bar",
+        data: {
+            labels: chartData.labels,
+            datasets: [
+                {
+                    label: "Valid Revenue ($)",
+                    data: chartData.revenue,
+                    backgroundColor: "rgba(56, 189, 248, 0.78)",
+                    borderColor: "#38bdf8",
+                    borderWidth: 1,
+                    borderRadius: 6
+                },
+                {
+                    label: "Gross Profit ($)",
+                    data: chartData.gross_profit,
+                    backgroundColor: "rgba(34, 197, 94, 0.78)",
+                    borderColor: "#22c55e",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    labels: { color: "#f1f5f9", font: { size: 12 } }
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function (ctx) {
+                            return ctx.dataset.label + ": $" + Number(ctx.parsed.y).toFixed(2);
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    ticks: { color: "#94a3b8" },
+                    grid: { color: "rgba(148, 163, 184, 0.08)" }
+                },
+                y: {
+                    beginAtZero: true,
+                    ticks: {
+                        color: "#94a3b8",
+                        callback: function (value) { return "$" + value; }
+                    },
+                    grid: { color: "rgba(148, 163, 184, 0.1)" }
+                }
+            }
+        }
+    });
+});
+</script>
+{% endblock %}

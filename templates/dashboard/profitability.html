@@ -1,0 +1,369 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Profitability & Margin Governance — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Profitability & Margin Governance{% endblock %}
+{% block page_subtitle %}Historical unit-cost snapshot economics, gross margin comparisons, and SKU profit contribution{% endblock %}
+
+{% block filter_bar %}
+<section class="filter-bar" aria-label="Profitability Filters">
+    <form method="get" class="filter-grid">
+        <div class="filter-field">
+            <label for="id_date_from">Date From</label>
+            <input type="date" id="id_date_from" name="date_from" class="filter-control" value="{{ filters.date_from }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_date_to">Date To</label>
+            <input type="date" id="id_date_to" name="date_to" class="filter-control" value="{{ filters.date_to }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_category">Product Category</label>
+            <select id="id_category" name="category" class="filter-control">
+                <option value="">All Categories</option>
+                {% for cat in filter_options.categories %}
+                <option value="{{ cat.slug }}" {% if filters.category == cat.slug %}selected{% endif %}>{{ cat.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_product">Product SKU</label>
+            <select id="id_product" name="product" class="filter-control">
+                <option value="">All Products</option>
+                {% for prod in filter_options.products %}
+                <option value="{{ prod.sku }}" {% if filters.product == prod.sku %}selected{% endif %}>{{ prod.sku }} — {{ prod.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn-primary">Apply Filters</button>
+            {% if filters.has_active_filters %}
+            <a href="{% url 'core:profitability' %}" class="btn-secondary">Reset</a>
+            {% endif %}
+        </div>
+    </form>
+    {% if filter_warnings %}
+    <div style="margin-top: 0.65rem;">
+        {% for warn in filter_warnings %}
+        <span class="badge badge-warn">{{ warn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block content %}
+<!-- 4 Profitability KPI Cards -->
+<section class="kpi-grid">
+    <div class="card">
+        <div class="kpi-label">Gross Valid Revenue</div>
+        <div class="kpi-value">${{ kpis.total_revenue }}</div>
+        <div class="kpi-sub">{{ kpis.order_count }} valid orders • {{ kpis.units_sold }} units</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Cost of Goods Sold (COGS)</div>
+        <div class="kpi-value text-warn">${{ kpis.total_cogs }}</div>
+        <div class="kpi-sub">Calculated from unit_cost_at_sale snapshots</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Gross Profit</div>
+        <div class="kpi-value text-success">${{ kpis.gross_profit }}</div>
+        <div class="kpi-sub">Revenue minus historical COGS</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Gross Profit Margin</div>
+        <div class="kpi-value text-success">{{ kpis.gross_margin_pct }}%</div>
+        <div class="kpi-sub">Portfolio benchmark across active selection</div>
+    </div>
+</section>
+
+<!-- Row 1: Revenue vs COGS vs Profit + Gross Margin % by Category -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Revenue vs. COGS vs. Gross Profit</span>
+            <span class="badge">Unit Economics</span>
+        </h2>
+        {% if charts.rev_cogs_profit.has_data %}
+        <div class="chart-box">
+            <canvas id="revCogsProfitChart" aria-label="Revenue versus COGS versus Gross Profit"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No valid financial records match the selected filter criteria.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Gross Margin % by Category</span>
+            <span class="badge">Margin Efficiency</span>
+        </h2>
+        {% if charts.category_margin.has_data %}
+        <div class="chart-box">
+            <canvas id="categoryMarginChart" aria-label="Gross Margin by Category"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No category margin metrics available for the active filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Row 2: Product Profitability Ranking + Profit Distribution Donut -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Product Profitability Ranking</span>
+            <span class="badge">Gross Profit ($)</span>
+        </h2>
+        {% if charts.product_profit.has_data %}
+        <div class="chart-box">
+            <canvas id="productProfitChart" aria-label="Product Profitability Ranking"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No product profitability data matches the active filters.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Gross Profit Distribution</span>
+            <span class="badge">Category Contribution</span>
+        </h2>
+        {% if charts.profit_distribution.has_data %}
+        <div class="chart-box">
+            <canvas id="profitDistDonutChart" aria-label="Gross Profit Distribution"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No positive gross profit distribution available for the active filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Row 3: Category Profitability Table -->
+<section class="card" style="margin-bottom: 1.4rem;">
+    <h2>
+        <span>Category Margin & Cost Breakdown</span>
+        <span class="badge">{{ profit_by_category|length }} Categor{{ profit_by_category|length|pluralize:"y,ies" }}</span>
+    </h2>
+    {% if profit_by_category %}
+    <table>
+        <thead>
+            <tr>
+                <th>Category</th>
+                <th>Units</th>
+                <th>Revenue</th>
+                <th>COGS</th>
+                <th>Gross Profit</th>
+                <th>Gross Margin</th>
+                <th>Profit Share</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in profit_by_category %}
+            <tr>
+                <td><strong>{{ row.category_name }}</strong></td>
+                <td>{{ row.units_sold }}</td>
+                <td>${{ row.revenue }}</td>
+                <td class="text-warn">${{ row.cogs }}</td>
+                <td class="text-success"><strong>${{ row.gross_profit }}</strong></td>
+                <td>{{ row.margin_pct }}%</td>
+                <td>{{ row.profit_share_pct }}%</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No category profitability records match the selected filters.</p>
+    {% endif %}
+</section>
+
+<!-- Row 4: Product Unit Economics & Weak-Margin Watchlist -->
+<section class="card">
+    <h2>
+        <span>Product Unit Economics & Margin Comparison</span>
+        <span class="badge">Benchmark: {{ kpis.gross_margin_pct }}% Margin</span>
+    </h2>
+    {% if profit_by_product %}
+    <table>
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Product</th>
+                <th>Units</th>
+                <th>Revenue</th>
+                <th>COGS</th>
+                <th>Gross Profit</th>
+                <th>Profit / Unit</th>
+                <th>Margin %</th>
+                <th>Margin Signal</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in profit_by_product %}
+            <tr>
+                <td><code>{{ row.sku }}</code></td>
+                <td><strong>{{ row.product_name }}</strong></td>
+                <td>{{ row.units_sold }}</td>
+                <td>${{ row.revenue }}</td>
+                <td class="text-warn">${{ row.cogs }}</td>
+                <td class="text-success"><strong>${{ row.gross_profit }}</strong></td>
+                <td>${{ row.profit_per_unit }}</td>
+                <td><strong>{{ row.margin_pct }}%</strong></td>
+                <td>
+                    {% if row.below_portfolio_margin %}
+                    <span class="badge badge-warn">Below Avg ({{ row.margin_gap_pct }}%)</span>
+                    {% else %}
+                    <span class="badge badge-success">Above Avg (+{{ row.margin_gap_pct }}%)</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No product unit economics records match the selected filters.</p>
+    {% endif %}
+</section>
+
+{{ charts|json_script:"profitability-charts-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("profitability-charts-data");
+    if (!payloadEl || typeof Chart === "undefined") return;
+    const charts = JSON.parse(payloadEl.textContent);
+
+    const palette = ["#22c55e", "#38bdf8", "#a855f7", "#f59e0b", "#f43f5e", "#14b8a6"];
+
+    const rcpCanvas = document.getElementById("revCogsProfitChart");
+    if (rcpCanvas && charts.rev_cogs_profit.has_data) {
+        new Chart(rcpCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.rev_cogs_profit.labels,
+                datasets: [
+                    {
+                        label: "Revenue ($)",
+                        data: charts.rev_cogs_profit.revenue,
+                        backgroundColor: "rgba(56, 189, 248, 0.78)",
+                        borderRadius: 5
+                    },
+                    {
+                        label: "COGS ($)",
+                        data: charts.rev_cogs_profit.cogs,
+                        backgroundColor: "rgba(245, 158, 11, 0.78)",
+                        borderRadius: 5
+                    },
+                    {
+                        label: "Gross Profit ($)",
+                        data: charts.rev_cogs_profit.gross_profit,
+                        backgroundColor: "rgba(34, 197, 94, 0.82)",
+                        borderRadius: 5
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", callback: (v) => "$" + v },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    }
+                }
+            }
+        });
+    }
+
+    const catMarginCanvas = document.getElementById("categoryMarginChart");
+    if (catMarginCanvas && charts.category_margin.has_data) {
+        new Chart(catMarginCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.category_margin.labels,
+                datasets: [{
+                    label: "Gross Margin (%)",
+                    data: charts.category_margin.margin_pct,
+                    backgroundColor: "rgba(168, 85, 247, 0.78)",
+                    borderColor: "#a855f7",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { color: "#94a3b8", callback: (v) => v + "%" },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    }
+                }
+            }
+        });
+    }
+
+    const prodProfitCanvas = document.getElementById("productProfitChart");
+    if (prodProfitCanvas && charts.product_profit.has_data) {
+        new Chart(prodProfitCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.product_profit.labels,
+                datasets: [{
+                    label: "Gross Profit ($)",
+                    data: charts.product_profit.gross_profit,
+                    backgroundColor: "rgba(34, 197, 94, 0.80)",
+                    borderColor: "#22c55e",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", callback: (v) => "$" + v },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    },
+                    y: { ticks: { color: "#94a3b8" }, grid: { display: false } }
+                }
+            }
+        });
+    }
+
+    const profitDonutCanvas = document.getElementById("profitDistDonutChart");
+    if (profitDonutCanvas && charts.profit_distribution.has_data) {
+        new Chart(profitDonutCanvas, {
+            type: "doughnut",
+            data: {
+                labels: charts.profit_distribution.labels,
+                datasets: [{
+                    data: charts.profit_distribution.gross_profit,
+                    backgroundColor: palette,
+                    borderColor: "#0f172a",
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: "right", labels: { color: "#f1f5f9" } }
+                }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

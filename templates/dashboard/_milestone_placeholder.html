@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}{{ page_heading }} — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}{{ page_heading }}{% endblock %}
+{% block page_subtitle %}{{ page_description }}{% endblock %}
+
+{% block content %}
+<section class="card">
+    <h2>
+        <span>{{ page_heading }} Module</span>
+        <span class="badge">{{ milestone_label }}</span>
+    </h2>
+    <p class="subtitle" style="margin-bottom: 1rem;">
+        Route <code>{{ route_path }}</code> is active and connected to the shared Operations Intelligence navigation shell.
+    </p>
+    <p style="font-size: 0.92rem; margin-bottom: 1.15rem;">
+        <strong>Planned Analytical Scope:</strong> {{ planned_scope }}
+    </p>
+    <a href="{% url 'core:system_overview' %}" class="btn-primary">← Back to Overview</a>
+</section>
+{% endblock %}

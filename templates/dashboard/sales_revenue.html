@@ -1,0 +1,378 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Sales & Revenue — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Sales & Revenue Analytics{% endblock %}
+{% block page_subtitle %}Valid order revenue velocity, category share, SKU rankings, and order status mix{% endblock %}
+
+{% block filter_bar %}
+<section class="filter-bar" aria-label="Sales Filters">
+    <form method="get" class="filter-grid">
+        <div class="filter-field">
+            <label for="id_date_from">Date From</label>
+            <input type="date" id="id_date_from" name="date_from" class="filter-control" value="{{ filters.date_from }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_date_to">Date To</label>
+            <input type="date" id="id_date_to" name="date_to" class="filter-control" value="{{ filters.date_to }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_category">Product Category</label>
+            <select id="id_category" name="category" class="filter-control">
+                <option value="">All Categories</option>
+                {% for cat in filter_options.categories %}
+                <option value="{{ cat.slug }}" {% if filters.category == cat.slug %}selected{% endif %}>{{ cat.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_product">Product SKU</label>
+            <select id="id_product" name="product" class="filter-control">
+                <option value="">All Products</option>
+                {% for prod in filter_options.products %}
+                <option value="{{ prod.sku }}" {% if filters.product == prod.sku %}selected{% endif %}>{{ prod.sku }} — {{ prod.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn-primary">Apply Filters</button>
+            {% if filters.has_active_filters %}
+            <a href="{% url 'core:sales_revenue' %}" class="btn-secondary">Reset</a>
+            {% endif %}
+        </div>
+    </form>
+    {% if filter_warnings %}
+    <div style="margin-top: 0.65rem;">
+        {% for warn in filter_warnings %}
+        <span class="badge badge-warn">{{ warn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block content %}
+<!-- 4 Sales KPI Cards -->
+<section class="kpi-grid">
+    <div class="card">
+        <div class="kpi-label">Total Valid Revenue</div>
+        <div class="kpi-value text-success">${{ kpis.total_revenue }}</div>
+        <div class="kpi-sub">Active orders (excludes cancelled & returned)</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Valid Orders</div>
+        <div class="kpi-value">{{ kpis.order_count }}</div>
+        <div class="kpi-sub">Distinct orders contributing revenue</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Units Sold</div>
+        <div class="kpi-value">{{ kpis.units_sold }}</div>
+        <div class="kpi-sub">Total item quantity across valid orders</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Average Order Value</div>
+        <div class="kpi-value">${{ kpis.avg_order_value }}</div>
+        <div class="kpi-sub">Valid revenue divided by valid orders</div>
+    </div>
+</section>
+
+<!-- Row 1: Revenue Trend Line + Category Revenue Bar -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Revenue Trend by Order Date</span>
+            <span class="badge">Line Trend</span>
+        </h2>
+        {% if charts.trend.has_data %}
+        <div class="chart-box">
+            <canvas id="salesTrendChart" aria-label="Revenue Trend by Order Date"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No historical order dates match the active filter criteria.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Revenue by Category</span>
+            <span class="badge">Category Comparison</span>
+        </h2>
+        {% if charts.category.has_data %}
+        <div class="chart-box">
+            <canvas id="salesCategoryBarChart" aria-label="Revenue by Category"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No category revenue recorded for the active filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Row 2: Revenue Share Donut + Product Performance Horizontal Bar -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Revenue Distribution by Category</span>
+            <span class="badge">Share %</span>
+        </h2>
+        {% if charts.category.has_data %}
+        <div class="chart-box">
+            <canvas id="salesShareDonutChart" aria-label="Revenue Distribution Donut"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No revenue share distribution available for the active filters.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Product Revenue Ranking</span>
+            <span class="badge">SKU Performance</span>
+        </h2>
+        {% if charts.product.has_data %}
+        <div class="chart-box">
+            <canvas id="salesProductBarChart" aria-label="Product Revenue Ranking"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No product sales match the selected filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Row 3: Category Breakdown Table + Order Status Mix Table -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Category Sales Breakdown</span>
+            <span class="badge">{{ revenue_by_category|length }} Categor{{ revenue_by_category|length|pluralize:"y,ies" }}</span>
+        </h2>
+        {% if revenue_by_category %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Category</th>
+                    <th>Orders</th>
+                    <th>Units</th>
+                    <th>Revenue</th>
+                    <th>Share</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in revenue_by_category %}
+                <tr>
+                    <td><strong>{{ row.category_name }}</strong></td>
+                    <td>{{ row.order_count }}</td>
+                    <td>{{ row.units_sold }}</td>
+                    <td class="text-success">${{ row.revenue }}</td>
+                    <td>{{ row.share_pct }}%</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No valid category sales found.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Sales by Order Status</span>
+            <span class="badge">Pipeline Reconciliation</span>
+        </h2>
+        {% if sales_by_status %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Status</th>
+                    <th>Financial Scope</th>
+                    <th>Orders</th>
+                    <th>Units</th>
+                    <th>Line Total</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in sales_by_status %}
+                <tr>
+                    <td><strong>{{ row.status_label }}</strong></td>
+                    <td>
+                        {% if row.is_valid_financial %}
+                        <span class="badge badge-success">Included</span>
+                        {% else %}
+                        <span class="badge badge-warn">Excluded</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ row.order_count }}</td>
+                    <td>{{ row.units_sold }}</td>
+                    <td>${{ row.revenue }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No orders match the selected filter criteria.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Row 4: Product Sales Ledger -->
+<section class="card">
+    <h2>
+        <span>Product Sales Performance Ledger</span>
+        <span class="badge">{{ revenue_by_product|length }} SKU{{ revenue_by_product|length|pluralize }}</span>
+    </h2>
+    {% if revenue_by_product %}
+    <table>
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Product</th>
+                <th>Category</th>
+                <th>Orders</th>
+                <th>Units Sold</th>
+                <th>Avg Realized Price</th>
+                <th>Total Revenue</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in revenue_by_product %}
+            <tr>
+                <td><code>{{ row.sku }}</code></td>
+                <td><strong>{{ row.product_name }}</strong></td>
+                <td>{{ row.category_name }}</td>
+                <td>{{ row.order_count }}</td>
+                <td>{{ row.units_sold }}</td>
+                <td>${{ row.avg_realized_price }}</td>
+                <td class="text-success"><strong>${{ row.revenue }}</strong></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No product sales records match the active filter selection.</p>
+    {% endif %}
+</section>
+
+{{ charts|json_script:"sales-charts-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("sales-charts-data");
+    if (!payloadEl || typeof Chart === "undefined") return;
+    const charts = JSON.parse(payloadEl.textContent);
+
+    const palette = ["#38bdf8", "#22c55e", "#a855f7", "#f59e0b", "#f43f5e", "#14b8a6"];
+    const baseScales = {
+        x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+        y: {
+            beginAtZero: true,
+            ticks: { color: "#94a3b8", callback: (v) => "$" + v },
+            grid: { color: "rgba(148, 163, 184, 0.1)" }
+        }
+    };
+
+    const trendCanvas = document.getElementById("salesTrendChart");
+    if (trendCanvas && charts.trend.has_data) {
+        new Chart(trendCanvas, {
+            type: "line",
+            data: {
+                labels: charts.trend.labels,
+                datasets: [{
+                    label: "Daily Valid Revenue ($)",
+                    data: charts.trend.revenue,
+                    borderColor: "#38bdf8",
+                    backgroundColor: "rgba(56, 189, 248, 0.18)",
+                    fill: true,
+                    tension: 0.3,
+                    pointRadius: 4
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: baseScales
+            }
+        });
+    }
+
+    const catBarCanvas = document.getElementById("salesCategoryBarChart");
+    if (catBarCanvas && charts.category.has_data) {
+        new Chart(catBarCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.category.labels,
+                datasets: [{
+                    label: "Category Revenue ($)",
+                    data: charts.category.revenue,
+                    backgroundColor: "rgba(56, 189, 248, 0.78)",
+                    borderColor: "#38bdf8",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: baseScales
+            }
+        });
+    }
+
+    const shareDonutCanvas = document.getElementById("salesShareDonutChart");
+    if (shareDonutCanvas && charts.category.has_data) {
+        new Chart(shareDonutCanvas, {
+            type: "doughnut",
+            data: {
+                labels: charts.category.labels,
+                datasets: [{
+                    data: charts.category.revenue,
+                    backgroundColor: palette,
+                    borderColor: "#0f172a",
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: "right", labels: { color: "#f1f5f9" } }
+                }
+            }
+        });
+    }
+
+    const prodBarCanvas = document.getElementById("salesProductBarChart");
+    if (prodBarCanvas && charts.product.has_data) {
+        new Chart(prodBarCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.product.labels,
+                datasets: [{
+                    label: "Product Revenue ($)",
+                    data: charts.product.revenue,
+                    backgroundColor: "rgba(34, 197, 94, 0.78)",
+                    borderColor: "#22c55e",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", callback: (v) => "$" + v },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    },
+                    y: { ticks: { color: "#94a3b8" }, grid: { display: false } }
+                }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

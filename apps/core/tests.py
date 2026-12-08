@@ -1,10 +1,21 @@
-"""Automated smoke and dashboard integration tests for the Core module."""
+﻿"""Automated smoke, navigation, service, and dashboard integration tests for the Core module."""
+
+import json
+import re
+from decimal import Decimal
 
 from django.core.management import call_command
 from django.test import TestCase
-from django.urls import reverse
+from django.urls import resolve, reverse
+from django.utils import timezone
+from django.utils.html import escape
 
+from apps.analytics.services import get_overview_dashboard_data, get_recent_orders
+from apps.catalog.models import Product
 from apps.core.services import get_system_health_status
+from apps.core.views import NAV_ITEMS
+from apps.inventory.models import InventoryRecord, StockMovement
+from apps.orders.models import Customer, Order, OrderItem
 
 
 class CoreSkeletonSmokeTests(TestCase):
@@ -21,24 +32,249 @@ class CoreSkeletonSmokeTests(TestCase):
         self.assertContains(response, "Core Infrastructure Status")
 
 
-class OperationsDashboardViewTests(TestCase):
-    """Verifies Stage 5 dashboard KPI rendering and interactive AI agent POST queries."""
+class Milestone1NavigationAndLayoutTests(TestCase):
+    """Verifies multi-page URL resolution, shared layout inheritance, and navigation state."""
+
+    EXPECTED_ROUTES = (
+        ("core:system_overview", "/", "Overview", "dashboard/overview.html"),
+        ("core:sales_revenue", "/sales/", "Sales & Revenue", "dashboard/sales_revenue.html"),
+        ("core:profitability", "/profitability/", "Profitability", "dashboard/profitability.html"),
+        ("core:orders_fulfilment", "/orders/", "Orders & Fulfilment", "dashboard/_milestone_placeholder.html"),
+        ("core:products_categories", "/products/", "Products & Categories", "dashboard/_milestone_placeholder.html"),
+        ("core:inventory_intelligence", "/inventory/", "Inventory Intelligence", "dashboard/_milestone_placeholder.html"),
+        ("core:customers_segments", "/customers/", "Customers & Segments", "dashboard/_milestone_placeholder.html"),
+        ("core:returns_analysis", "/returns/", "Returns Analysis", "dashboard/_milestone_placeholder.html"),
+        ("core:ai_analyst", "/analyst/", "AI Operations Analyst", "dashboard/_milestone_placeholder.html"),
+    )
+
+    def test_all_nine_routes_resolve_and_render_with_shared_sidebar(self):
+        self.assertEqual(len(NAV_ITEMS), 9)
+        for url_name, expected_path, label, expected_template in self.EXPECTED_ROUTES:
+            with self.subTest(url_name=url_name):
+                resolved_path = reverse(url_name)
+                self.assertEqual(resolved_path, expected_path)
+                match = resolve(expected_path)
+                self.assertEqual(match.view_name, url_name)
+
+                response = self.client.get(resolved_path)
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, "base.html")
+                self.assertTemplateUsed(response, expected_template)
+                self.assertContains(response, "Core Infrastructure Status")
+                self.assertContains(response, escape(label))
+                self.assertContains(response, 'class="nav-link active"')
+                for nav_item in NAV_ITEMS:
+                    self.assertContains(response, f'href="{reverse(nav_item["url_name"])}"')
+
+
+class Milestone2OverviewServiceAndEmptyStateTests(TestCase):
+    """Verifies Milestone 2 analytics services on an empty database."""
+
+    def test_overview_services_handle_empty_database_safely(self):
+        self.assertEqual(get_recent_orders(), [])
+
+        data = get_overview_dashboard_data()
+        self.assertEqual(data["financials"]["total_revenue"], Decimal("0.00"))
+        self.assertEqual(data["financials"]["gross_profit"], Decimal("0.00"))
+        self.assertEqual(data["financials"]["gross_margin_pct"], Decimal("0.00"))
+        self.assertEqual(data["financials"]["avg_order_value"], Decimal("0.00"))
+        self.assertEqual(data["financials"]["order_count"], 0)
+        self.assertEqual(data["sla"]["avg_delivery_hours"], 0.0)
+        self.assertEqual(data["low_stock_count"], 0)
+        self.assertEqual(data["returns"]["returned_count"], 0)
+        self.assertEqual(data["returns"]["non_cancelled_count"], 0)
+        self.assertEqual(data["returns"]["return_rate_pct"], Decimal("0.00"))
+        self.assertEqual(data["recent_orders"], [])
+        self.assertFalse(data["revenue_profit_chart"]["has_data"])
+
+        response = self.client.get(reverse("core:system_overview"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No valid order revenue recorded yet")
+        self.assertContains(response, "No orders recorded in the database yet")
+
+
+class Milestone3SalesAndProfitabilityViewTests(TestCase):
+    """Verifies Sales & Revenue and Profitability views, GET filters, JSON charts, and read-only integrity."""
 
     @classmethod
     def setUpTestData(cls):
         call_command("seed_demo_data")
 
-    def test_dashboard_displays_live_seeded_kpis_and_alerts(self):
+    def test_sales_revenue_page_unfiltered_and_filtered(self):
+        before_orders = Order.objects.count()
+        response = self.client.get(reverse("core:sales_revenue"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertContains(response, "$2224.76")
+        self.assertContains(response, "$741.59")
+        self.assertContains(response, "Peripherals")
+
+        match = re.search(
+            r'<script id="sales-charts-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        charts = json.loads(match.group(1))
+        self.assertTrue(charts["trend"]["has_data"])
+        self.assertEqual(charts["category"]["revenue"], [1219.83, 559.98, 444.95])
+
+        # Filter by category=peripherals -> revenue drops from $2224.76 to $1219.83
+        filtered = self.client.get(reverse("core:sales_revenue"), {"category": "peripherals"})
+        self.assertEqual(filtered.status_code, 200)
+        self.assertContains(filtered, "$1219.83")
+        self.assertNotContains(filtered, "$2224.76")
+        self.assertEqual(Order.objects.count(), before_orders)
+
+    def test_profitability_page_unfiltered_filtered_and_invalid_filter_handling(self):
+        response = self.client.get(reverse("core:profitability"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertContains(response, "$1221.76")
+        self.assertContains(response, "54.92%")
+        self.assertContains(response, "$1003.00")
+
+        match = re.search(
+            r'<script id="profitability-charts-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        charts = json.loads(match.group(1))
+        self.assertTrue(charts["rev_cogs_profit"]["has_data"])
+        self.assertEqual(charts["rev_cogs_profit"]["gross_profit"], [715.83, 249.98, 255.95])
+
+        # Invalid date format should safely warn without crashing
+        bad_date = self.client.get(reverse("core:profitability"), {"date_from": "not-a-date"})
+        self.assertEqual(bad_date.status_code, 200)
+        self.assertContains(bad_date, escape("Invalid 'Date From' ignored"))
+
+
+class OperationsDashboardViewTests(TestCase):
+    """Verifies Stage 5 Overview KPIs, charts, recent orders, KPI links, and read-only AI Q&A."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo_data")
+
+    def test_overview_service_computes_accurate_kpis_returns_and_chart_data(self):
+        data = get_overview_dashboard_data()
+
+        self.assertEqual(data["financials"]["total_revenue"], Decimal("2224.76"))
+        self.assertEqual(data["financials"]["gross_profit"], Decimal("1221.76"))
+        self.assertEqual(data["financials"]["gross_margin_pct"], Decimal("54.92"))
+        self.assertEqual(data["financials"]["avg_order_value"], Decimal("741.59"))
+        self.assertEqual(data["financials"]["order_count"], 3)
+        self.assertEqual(data["sla"]["avg_delivery_hours"], 27.0)
+        self.assertEqual(data["low_stock_count"], 3)
+
+        self.assertEqual(data["returns"]["returned_count"], 0)
+        self.assertEqual(data["returns"]["non_cancelled_count"], 3)
+        self.assertEqual(data["returns"]["return_rate_pct"], Decimal("0.00"))
+
+        chart = data["revenue_profit_chart"]
+        self.assertTrue(chart["has_data"])
+        self.assertEqual(
+            chart["labels"],
+            ["Peripherals", "Monitors & Displays", "Audio & Streaming"],
+        )
+        self.assertEqual(chart["revenue"], [1219.83, 559.98, 444.95])
+        self.assertEqual(chart["gross_profit"], [715.83, 249.98, 255.95])
+
+    def test_return_rate_calculation_with_recorded_return_order(self):
+        customer = Customer.objects.first()
+        product = Product.objects.first()
+        returned_order = Order.objects.create(
+            order_number="ORD-RET-TEST-01",
+            customer=customer,
+            status=Order.Status.RETURNED,
+            ordered_at=timezone.now(),
+        )
+        OrderItem.objects.create(
+            order=returned_order,
+            product=product,
+            quantity=1,
+            unit_price_at_sale=product.selling_price,
+            unit_cost_at_sale=product.unit_cost,
+        )
+
+        data = get_overview_dashboard_data()
+        self.assertEqual(data["returns"]["returned_count"], 1)
+        self.assertEqual(data["returns"]["non_cancelled_count"], 4)
+        self.assertEqual(data["returns"]["return_rate_pct"], Decimal("25.00"))
+        self.assertEqual(data["financials"]["total_revenue"], Decimal("2224.76"))
+
+    def test_recent_orders_single_query_and_zero_pii_exposure(self):
+        with self.assertNumQueries(1):
+            recent = get_recent_orders(limit=6)
+
+        self.assertEqual(len(recent), 4)
+        for row in recent:
+            self.assertNotIn("full_name", row)
+            self.assertNotIn("email", row)
+            self.assertIn("order_number", row)
+            self.assertIn("order_value", row)
+            self.assertIn("item_units", row)
+
+    def test_dashboard_renders_clickable_kpis_chart_json_and_non_pii_recent_orders(self):
         response = self.client.get(reverse("core:system_overview"))
         self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
         self.assertContains(response, "$2224.76")
+        self.assertContains(response, "$1221.76")
+        self.assertContains(response, "54.92%")
+        self.assertContains(response, "$741.59")
+        self.assertContains(response, "27.0 hrs")
+        self.assertContains(response, "0.00%")
         self.assertContains(response, "SKU-MON-301")
 
+        expected_kpi_targets = (
+            ('data-kpi="revenue"', reverse("core:sales_revenue")),
+            ('data-kpi="profit"', reverse("core:profitability")),
+            ('data-kpi="aov"', reverse("core:sales_revenue")),
+            ('data-kpi="sla"', reverse("core:orders_fulfilment")),
+            ('data-kpi="inventory"', reverse("core:inventory_intelligence")),
+            ('data-kpi="returns"', reverse("core:returns_analysis")),
+        )
+        for kpi_attr, target_url in expected_kpi_targets:
+            self.assertIn(f'href="{target_url}" class="card kpi-link" {kpi_attr}', html)
+
+        match = re.search(
+            r'<script id="overview-rev-profit-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        parsed_chart = json.loads(match.group(1))
+        self.assertTrue(parsed_chart["has_data"])
+        self.assertEqual(parsed_chart["revenue"], [1219.83, 559.98, 444.95])
+
+        for customer in Customer.objects.all():
+            self.assertNotIn(customer.full_name, html)
+            self.assertNotIn(customer.email, html)
+
     def test_dashboard_post_queries_ai_agent_read_only(self):
+        before_counts = (
+            Product.objects.count(),
+            InventoryRecord.objects.count(),
+            StockMovement.objects.count(),
+            Order.objects.count(),
+        )
         response = self.client.post(
             reverse("core:system_overview"),
             {"question": "Which products are running low on stock?"},
         )
+        after_counts = (
+            Product.objects.count(),
+            InventoryRecord.objects.count(),
+            StockMovement.objects.count(),
+            Order.objects.count(),
+        )
+        self.assertEqual(before_counts, after_counts)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "get_low_stock_products")
         self.assertContains(response, "Low-Stock Reorder Alerts")
+
