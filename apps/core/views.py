@@ -6,7 +6,7 @@ Delegates health checks, analytics aggregation, and AI Q&A to decoupled services
 from datetime import date
 
 from django.http import HttpRequest, HttpResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 
 from apps.ai_agent.agent import ask_agent
 from apps.analytics.services import (
@@ -438,36 +438,86 @@ def returns_analysis(request: HttpRequest) -> HttpResponse:
     return render(request, "dashboard/returns_analysis.html", context=context)
 
 
-def _render_milestone_shell(
-    request: HttpRequest,
-    *,
-    active_nav: str,
-    page_heading: str,
-    page_description: str,
-    milestone_label: str,
-    planned_scope: str,
-) -> HttpResponse:
-    """Renders a structured route shell connected to the shared layout."""
-    context = {
-        **_base_context(active_nav),
-        "page_heading": page_heading,
-        "page_description": page_description,
-        "milestone_label": milestone_label,
-        "route_path": request.path,
-        "planned_scope": planned_scope,
-    }
-    return render(request, "dashboard/_milestone_placeholder.html", context=context)
+ANALYST_PROMPT_GROUPS = (
+    {
+        "category": "Revenue & Profitability",
+        "prompts": (
+            "Show total revenue and profit margin",
+            "List top 3 selling products",
+        ),
+    },
+    {
+        "category": "Inventory & Stock Risk",
+        "prompts": (
+            "Which products are running low on stock?",
+            "Check inventory level for SKU-MSE-101",
+        ),
+    },
+    {
+        "category": "Orders & Customer Cohorts",
+        "prompts": (
+            "Give me an order status summary",
+            "Summarize customer segments and regions",
+        ),
+    },
+)
+
+ANALYST_SESSION_KEY = "ai_analyst_history"
+MAX_ANALYST_HISTORY = 12
 
 
 def ai_analyst(request: HttpRequest) -> HttpResponse:
-    return _render_milestone_shell(
-        request,
-        active_nav="analyst",
-        page_heading="AI Operations Analyst",
-        page_description="Dedicated read-only natural-language decision support workspace",
-        milestone_label="Scheduled: Milestone 6",
-        planned_scope="Session-bounded conversation history, prompt library, tool/status diagnostics, and read-only guardrails via ask_agent().",
-    )
+    """
+    Renders the dedicated read-only AI Operations Analyst workspace (Milestone 6).
+    Maintains a session-bounded conversation transcript with tool & status diagnostics.
+    """
+    from django.utils import timezone
+    from apps.ai_agent.tools import TOOL_REGISTRY
+
+    history: list[dict] = list(request.session.get(ANALYST_SESSION_KEY, []))
+    question = ""
+    latest_turn = None
+
+    if request.method == "POST":
+        action = request.POST.get("action", "ask").strip().lower()
+        if action == "clear":
+            request.session[ANALYST_SESSION_KEY] = []
+            request.session.modified = True
+        else:
+            question = request.POST.get("question", "").strip()
+            agent_resp = ask_agent(question)
+            latest_turn = {
+                "question": agent_resp.question or "(Empty prompt)",
+                "status": agent_resp.status,
+                "tool_used": agent_resp.tool_used or "none",
+                "arguments": agent_resp.arguments,
+                "answer": agent_resp.answer,
+                "is_fallback": agent_resp.is_fallback,
+                "asked_at": timezone.now().strftime("%H:%M:%S"),
+            }
+            history.append(latest_turn)
+            request.session[ANALYST_SESSION_KEY] = history[-MAX_ANALYST_HISTORY:]
+            request.session.modified = True
+        return redirect("core:ai_analyst")
+
+    registered_tools = [
+        {
+            "name": name,
+            "doc": (fn.__doc__ or "Read-only operations query tool.").strip().splitlines()[0],
+        }
+        for name, fn in TOOL_REGISTRY.items()
+    ]
+
+    context = {
+        **_base_context("analyst"),
+        "history": history,
+        "latest_turn": latest_turn,
+        "question": question,
+        "prompt_groups": ANALYST_PROMPT_GROUPS,
+        "registered_tools": registered_tools,
+        "max_history": MAX_ANALYST_HISTORY,
+    }
+    return render(request, "dashboard/ai_analyst.html", context=context)
 
 
 def data_exchange(request: HttpRequest) -> HttpResponse:
@@ -524,3 +574,5 @@ def export_dataset_csv(request: HttpRequest, export_key: str) -> HttpResponse:
     response = HttpResponse(csv_content, content_type="text/csv; charset=utf-8")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     return response
+
+

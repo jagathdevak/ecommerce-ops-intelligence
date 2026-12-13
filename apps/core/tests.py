@@ -44,7 +44,7 @@ class Milestone1NavigationAndLayoutTests(TestCase):
         ("core:inventory_intelligence", "/inventory/", "Inventory Intelligence", "dashboard/inventory_intelligence.html"),
         ("core:customers_segments", "/customers/", "Customers & Segments", "dashboard/customers_segments.html"),
         ("core:returns_analysis", "/returns/", "Returns Analysis", "dashboard/returns_analysis.html"),
-        ("core:ai_analyst", "/analyst/", "AI Operations Analyst", "dashboard/_milestone_placeholder.html"),
+        ("core:ai_analyst", "/analyst/", "AI Operations Analyst", "dashboard/ai_analyst.html"),
     )
 
     def test_all_nine_routes_resolve_and_render_with_shared_sidebar(self):
@@ -442,3 +442,61 @@ class AdminThemeAndDataExchangeTests(TestCase):
                     self.assertNotIn(customer.full_name, body)
                     self.assertNotIn(customer.email, body)
 
+
+
+class Milestone6AIAnalystWorkspaceTests(TestCase):
+    """Verifies dedicated AI Operations Analyst session memory, PRG safety, diagnostics, and clear action."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo_data")
+
+    def test_ai_analyst_workspace_session_history_diagnostics_and_clear(self):
+        url = reverse("core:ai_analyst")
+        before_counts = (
+            Product.objects.count(),
+            InventoryRecord.objects.count(),
+            StockMovement.objects.count(),
+            Customer.objects.count(),
+            Order.objects.count(),
+        )
+
+        # 1. Initial GET renders prompt library and registered tools
+        initial = self.client.get(url)
+        self.assertEqual(initial.status_code, 200)
+        self.assertContains(initial, "Read-Only Guardrail Active")
+        self.assertContains(initial, "get_low_stock_products")
+
+        # 2. First valid question redirects via PRG (302 -> 200) and records SUCCESS turn
+        r1 = self.client.post(url, {"action": "ask", "question": "Show total revenue and profit margin"}, follow=True)
+        self.assertEqual(r1.status_code, 200)
+        self.assertContains(r1, "Status: SUCCESS")
+        self.assertContains(r1, "$2224.76")
+
+        # 3. Subsequent GET refresh does NOT duplicate the prior turn
+        r_refresh = self.client.get(url)
+        self.assertEqual(r_refresh.status_code, 200)
+        self.assertEqual(len(self.client.session["ai_analyst_history"]), 1)
+
+        # 4. Second unsupported question records fallback turn while preserving prior turn
+        r2 = self.client.post(url, {"action": "ask", "question": "What is the weather forecast in Kochi?"}, follow=True)
+        self.assertEqual(r2.status_code, 200)
+        self.assertContains(r2, "Status: UNSUPPORTED")
+        self.assertContains(r2, "Show total revenue and profit margin")
+        self.assertEqual(len(self.client.session["ai_analyst_history"]), 2)
+
+        # 5. Clear action redirects via PRG and resets session transcript
+        r3 = self.client.post(url, {"action": "clear"}, follow=True)
+        self.assertEqual(r3.status_code, 200)
+        self.assertEqual(self.client.session["ai_analyst_history"], [])
+        self.assertContains(r3, "No questions asked in this session yet")
+
+        # 6. Zero database mutations occurred
+        after_counts = (
+            Product.objects.count(),
+            InventoryRecord.objects.count(),
+            StockMovement.objects.count(),
+            Customer.objects.count(),
+            Order.objects.count(),
+        )
+        self.assertEqual(before_counts, after_counts)

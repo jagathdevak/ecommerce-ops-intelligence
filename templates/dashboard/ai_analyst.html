@@ -1,0 +1,164 @@
+﻿{% extends "base.html" %}
+
+{% block title %}AI Operations Analyst — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}AI Operations Analyst Workspace{% endblock %}
+{% block page_subtitle %}Read-only deterministic natural-language decision support with tool diagnostics & session memory{% endblock %}
+
+{% block content %}
+<section class="two-col-grid" style="grid-template-columns: 1.45fr 1fr; align-items: start;">
+    <!-- Left Column: Conversational Decision-Support Console -->
+    <div class="card">
+        <h2>
+            <span>Operations Intelligence Console</span>
+            <span class="badge badge-success">Read-Only Guardrail Active</span>
+        </h2>
+
+        <form method="post" id="analyst-query-form" style="margin-bottom: 1.15rem;">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="ask">
+            <div class="agent-form">
+                <input
+                    type="text"
+                    id="id_analyst_question"
+                    name="question"
+                    class="agent-input"
+                    placeholder="Ask about revenue, margins, low-stock SKUs, order statuses, or customer cohorts..."
+                    value="{{ question }}"
+                    autocomplete="off"
+                >
+                <button type="submit" class="btn-primary">Run Query</button>
+            </div>
+        </form>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; gap: 0.5rem; flex-wrap: wrap;">
+            <span class="kpi-sub">
+                Session Transcript: <strong>{{ history|length }}</strong> / {{ max_history }} turns stored
+            </span>
+            {% if history %}
+            <form method="post" style="margin: 0;">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="clear">
+                <button type="submit" class="btn-secondary">Clear History</button>
+            </form>
+            {% endif %}
+        </div>
+
+        {% if history %}
+        <div style="display: flex; flex-direction: column; gap: 0.9rem;">
+            {% for turn in history reversed %}
+            <article class="agent-output" style="margin-top: 0; {% if not turn.is_fallback %}border-color: rgba(56, 189, 248, 0.35);{% else %}border-color: rgba(245, 158, 11, 0.4);{% endif %}">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 0.6rem; margin-bottom: 0.55rem; flex-wrap: wrap;">
+                    <div style="font-size: 0.93rem; font-weight: 700; color: #f8fafc;">
+                        “{{ turn.question }}”
+                    </div>
+                    <span class="kpi-sub">{{ turn.asked_at }}</span>
+                </div>
+
+                <div class="agent-meta">
+                    <span class="badge {% if not turn.is_fallback %}badge-success{% else %}badge-warn{% endif %}">
+                        Status: {{ turn.status }}
+                    </span>
+                    <span class="badge">Tool: {{ turn.tool_used }}</span>
+                    {% if turn.arguments %}
+                    <span class="badge">Args: {{ turn.arguments }}</span>
+                    {% endif %}
+                </div>
+
+                <pre class="answer-text">{{ turn.answer }}</pre>
+            </article>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="agent-output">
+            <div class="agent-meta">
+                <span class="badge">Session Ready</span>
+                <span class="badge badge-success">Zero Database Mutations</span>
+            </div>
+            <p class="empty-note">
+                No questions asked in this session yet. Type a natural-language operations query above or click any
+                guided prompt on the right to inspect live warehouse, order, and financial metrics.
+            </p>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Right Column: Prompt Library, Tool Diagnostics & Governance -->
+    <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+        <div class="card">
+            <h2>
+                <span>Guided Prompt Library</span>
+                <span class="badge">1-Click Run</span>
+            </h2>
+            {% for group in prompt_groups %}
+            <div style="margin-bottom: 0.9rem;">
+                <div class="kpi-label" style="margin-bottom: 0.4rem;">{{ group.category }}</div>
+                <div class="chips" style="margin-bottom: 0;">
+                    {% for prompt in group.prompts %}
+                    <button
+                        type="button"
+                        class="chip analyst-prompt-chip"
+                        data-prompt="{{ prompt }}"
+                    >
+                        {{ prompt }}
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="card">
+            <h2>
+                <span>Registered Read-Only Tools</span>
+                <span class="badge">{{ registered_tools|length }} Tools</span>
+            </h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Tool Function</th>
+                        <th>Scope</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for tool in registered_tools %}
+                    <tr>
+                        <td><code>{{ tool.name }}</code></td>
+                        <td style="font-size: 0.82rem; color: var(--text-muted);">{{ tool.doc }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card">
+            <h2>
+                <span>Architectural Guardrails</span>
+                <span class="badge badge-success">Verified</span>
+            </h2>
+            <ul style="margin-left: 1.1rem; font-size: 0.84rem; color: var(--text-muted); line-height: 1.55;">
+                <li style="margin-bottom: 0.35rem;"><strong>Strict Read-Only Execution:</strong> Dispatches exclusively to allowlisted query tools in <code>TOOL_REGISTRY</code>; cannot create, edit, or delete records.</li>
+                <li style="margin-bottom: 0.35rem;"><strong>Privacy-First Responses:</strong> Excludes customer full names and email addresses from all operational answers.</li>
+                <li><strong>Deterministic Grounding:</strong> Refuses unsupported or ambiguous prompts transparently with diagnostic status codes instead of fabricating numbers.</li>
+            </ul>
+        </div>
+    </div>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const input = document.getElementById("id_analyst_question");
+    const form = document.getElementById("analyst-query-form");
+    if (!input || !form) return;
+
+    document.querySelectorAll(".analyst-prompt-chip").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            input.value = btn.getAttribute("data-prompt") || "";
+            form.submit();
+        });
+    });
+});
+</script>
+{% endblock %}
+
