@@ -1,0 +1,132 @@
+﻿{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | Ops Intelligence Admin{% endblock %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+    :root {
+        --primary: #0f172a;
+        --secondary: #1e293b;
+        --accent: #38bdf8;
+        --primary-fg: #f8fafc;
+        --body-fg: #e2e8f0;
+        --body-bg: #090e1a;
+        --body-quiet-color: #94a3b8;
+        --body-loud-color: #ffffff;
+        --header-color: #f8fafc;
+        --header-branding-color: #38bdf8;
+        --header-bg: #0d1422;
+        --header-link-color: #e2e8f0;
+        --breadcrumbs-fg: #94a3b8;
+        --breadcrumbs-link-fg: #38bdf8;
+        --breadcrumbs-bg: #11192c;
+        --link-fg: #38bdf8;
+        --link-hover-color: #7dd3fc;
+        --link-selected-fg: #bae6fd;
+        --hairline-color: rgba(56, 189, 248, 0.16);
+        --border-color: rgba(56, 189, 248, 0.22);
+        --error-fg: #f87171;
+        --message-success-bg: rgba(34, 197, 94, 0.16);
+        --message-warning-bg: rgba(245, 158, 11, 0.18);
+        --message-error-bg: rgba(239, 68, 68, 0.18);
+        --darkened-bg: #111a2e;
+        --selected-bg: rgba(56, 189, 248, 0.14);
+        --selected-row: rgba(56, 189, 248, 0.12);
+        --button-fg: #090e1a;
+        --button-bg: #38bdf8;
+        --button-hover-bg: #7dd3fc;
+        --default-button-bg: #22c55e;
+        --default-button-hover-bg: #4ade80;
+        --close-button-bg: #334155;
+        --close-button-hover-bg: #475569;
+        --delete-button-bg: #ef4444;
+        --delete-button-hover-bg: #f87171;
+        --object-tools-fg: #090e1a;
+        --object-tools-bg: #38bdf8;
+        --object-tools-hover-bg: #7dd3fc;
+        color-scheme: dark;
+    }
+
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.08), transparent 45%), #090e1a;
+    }
+
+    #header {
+        border-bottom: 1px solid rgba(56, 189, 248, 0.22);
+        padding: 12px 24px;
+    }
+
+    #site-name a {
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: #f8fafc !important;
+    }
+
+    .ops-admin-pill {
+        display: inline-block;
+        background: rgba(56, 189, 248, 0.16);
+        color: #38bdf8 !important;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        border-radius: 999px;
+        padding: 3px 11px;
+        font-size: 11px;
+        font-weight: 700;
+        text-decoration: none !important;
+        margin-left: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+    }
+    .ops-admin-pill:hover {
+        background: rgba(56, 189, 248, 0.28);
+    }
+
+    .module, .inline-group, #changelist-filter, .selector-chosen, .selector-available {
+        background: rgba(22, 32, 50, 0.88) !important;
+        border: 1px solid rgba(56, 189, 248, 0.18) !important;
+        border-radius: 10px !important;
+        overflow: hidden;
+    }
+
+    .module h2, .module caption, .inline-group h2 {
+        background: linear-gradient(90deg, #132038, #192a46) !important;
+        color: #38bdf8 !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.03em;
+    }
+
+    input, textarea, select, .vTextField {
+        background-color: #0b1220 !important;
+        color: #f1f5f9 !important;
+        border: 1px solid rgba(56, 189, 248, 0.25) !important;
+        border-radius: 6px !important;
+    }
+    input:focus, textarea:focus, select:focus {
+        border-color: #38bdf8 !important;
+        outline: none !important;
+    }
+
+    .submit-row {
+        background: rgba(15, 23, 42, 0.92) !important;
+        border: 1px solid rgba(56, 189, 248, 0.18) !important;
+        border-radius: 10px !important;
+    }
+
+    .submit-row input, .button, input[type=submit], input[type=button] {
+        font-weight: 700 !important;
+        border-radius: 7px !important;
+    }
+</style>
+{% endblock %}
+
+{% block branding %}
+<h1 id="site-name">
+    <a href="{% url 'admin:index' %}">Ops Intelligence — Data Administration</a>
+    <a href="{% url 'core:system_overview' %}" class="ops-admin-pill">← Ops Dashboard</a>
+    <a href="{% url 'core:data_exchange' %}" class="ops-admin-pill">Import / Export Data ⇄</a>
+</h1>
+{% endblock %}
+
+{% block nav-global %}{% endblock %}

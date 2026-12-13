@@ -1,0 +1,147 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Data Import & Export — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Data Import & Export Center{% endblock %}
+{% block page_subtitle %}Schema-validated SQL / CSV / JSON ingestion with atomic rollback and real-world CSV exports{% endblock %}
+
+{% block content %}
+<section class="two-col-grid">
+    <!-- Left Column: Schema-Validated Upload Form -->
+    <div class="card">
+        <h2>
+            <span>Schema-Validated Dataset Upload</span>
+            <span class="badge">CSV • JSON • SQL INSERT</span>
+        </h2>
+        <p class="empty-note" style="margin-bottom: 1rem;">
+            Select the target table schema and upload a <code>.csv</code>, <code>.json</code>, or SQL
+            <code>INSERT INTO ... VALUES (...);</code> file. All rows are validated inside an atomic database
+            transaction—if any row fails schema or foreign-key checks, zero partial rows are committed.
+        </p>
+
+        <form method="post" enctype="multipart/form-data" style="display: flex; flex-direction: column; gap: 0.9rem;">
+            {% csrf_token %}
+            <div class="filter-field">
+                <label for="id_dataset">Target Database Table / Schema</label>
+                <select id="id_dataset" name="dataset" class="filter-control">
+                    {% for key, meta in schemas.items %}
+                    <option value="{{ key }}" {% if selected_dataset == key %}selected{% endif %}>{{ meta.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="filter-field">
+                <label for="id_data_file">Upload File (.csv, .json, or .sql — Max 2 MB)</label>
+                <input type="file" id="id_data_file" name="data_file" accept=".csv,.json,.sql" class="filter-control" required>
+            </div>
+
+            <div>
+                <button type="submit" class="btn-primary">Validate Schema & Import</button>
+            </div>
+        </form>
+
+        {% if import_result %}
+        <div class="agent-output" style="margin-top: 1rem; border-color: rgba(34, 197, 94, 0.45);">
+            <div class="agent-meta">
+                <span class="badge badge-success">Schema Validated & Committed</span>
+                <span class="badge">{{ import_result.dataset_label }}</span>
+            </div>
+            <p style="font-size: 0.9rem;">
+                Processed <strong>{{ import_result.rows_processed }}</strong> row(s):
+                <span class="text-success"><strong>{{ import_result.created }}</strong> created</span>,
+                <strong>{{ import_result.updated }}</strong> updated.
+            </p>
+        </div>
+        {% endif %}
+
+        {% if import_errors %}
+        <div class="agent-output" style="margin-top: 1rem; border-color: rgba(239, 68, 68, 0.5);">
+            <div class="agent-meta">
+                <span class="badge badge-warn">Schema Validation Failed — Transaction Rolled Back</span>
+            </div>
+            <ul style="margin-left: 1.1rem; font-size: 0.86rem; color: #fca5a5;">
+                {% for err in import_errors %}
+                <li style="margin-bottom: 0.25rem;">{{ err }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Right Column: Real-World CSV Exports -->
+    <div class="card">
+        <h2>
+            <span>Real-World Operational CSV Exports</span>
+            <span class="badge">UTF-8 • Non-PII</span>
+        </h2>
+        <p class="empty-note" style="margin-bottom: 1rem;">
+            Download live database snapshots formatted for Excel, BI tools, supplier reorders, and financial audits.
+            All customer-facing exports strip personal names and emails automatically.
+        </p>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Operational Dataset</th>
+                    <th>Included Fields</th>
+                    <th>Download</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Products & Catalog</strong></td>
+                    <td>SKU, category, supplier, lead time, cost, price, realized revenue & margin</td>
+                    <td><a href="{% url 'core:export_dataset_csv' 'products' %}" class="btn-secondary">Export CSV</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Inventory & Reorder Alerts</strong></td>
+                    <td>On hand, reorder point, safety stock, deficit, valuation, health status</td>
+                    <td><a href="{% url 'core:export_dataset_csv' 'inventory' %}" class="btn-secondary">Export CSV</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Orders Fulfilment Ledger</strong></td>
+                    <td>Order ref, timestamp, status, non-PII cohort code, units, value, SLA hrs</td>
+                    <td><a href="{% url 'core:export_dataset_csv' 'orders' %}" class="btn-secondary">Export CSV</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Unit Economics & Margin</strong></td>
+                    <td>Historical revenue, COGS, gross profit, profit/unit, margin % by SKU</td>
+                    <td><a href="{% url 'core:export_dataset_csv' 'profitability' %}" class="btn-secondary">Export CSV</a></td>
+                </tr>
+                <tr>
+                    <td><strong>StockMovement Audit Log</strong></td>
+                    <td>Immutable inflow/outflow ledger with deltas, types, and reference codes</td>
+                    <td><a href="{% url 'core:export_dataset_csv' 'stock_movements' %}" class="btn-secondary">Export CSV</a></td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<!-- Schema Reference Cards -->
+<section class="card">
+    <h2>
+        <span>Supported Table Schemas & Sample SQL / CSV Payloads</span>
+        <span class="badge">6 Relational Schemas</span>
+    </h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Table / Schema</th>
+                <th>Required Columns</th>
+                <th>Optional Columns</th>
+                <th>Sample SQL INSERT</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for key, meta in schemas.items %}
+            <tr>
+                <td><strong>{{ meta.label }}</strong></td>
+                <td><code>{{ meta.required_columns|join:", " }}</code></td>
+                <td><code>{% if meta.optional_columns %}{{ meta.optional_columns|join:", " }}{% else %}—{% endif %}</code></td>
+                <td><code style="font-size: 0.78rem;">{{ meta.sample_sql }}</code></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endblock %}

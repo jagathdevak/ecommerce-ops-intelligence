@@ -379,3 +379,66 @@ class Milestone5CustomersAndReturnsViewTests(TestCase):
         self.assertContains(updated, "25.00%")
         self.assertContains(updated, "ORD-M5-RET-VIEW")
         self.assertContains(updated, "Small Sample")
+
+
+class AdminThemeAndDataExchangeTests(TestCase):
+    """Verifies custom dark Django Admin theme, schema-validated SQL/CSV uploads, and CSV exports."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo_data")
+
+    def test_custom_dark_admin_template_renders(self):
+        response = self.client.get("/admin/login/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "admin/base_site.html")
+        self.assertContains(response, "Ops Intelligence")
+        self.assertContains(response, "--body-bg: #090e1a")
+
+    def test_sql_insert_upload_validates_schema_and_imports_atomically(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        sql_payload = (
+            b"INSERT INTO catalog_product (sku, name, category_slug, supplier_name, unit_cost, selling_price, initial_stock) "
+            b"VALUES ('SKU-SQL-999', 'SQL Uploaded Dock', 'peripherals', 'Apex Precision Ltd', 45.00, 99.00, 14);"
+        )
+        upload = SimpleUploadedFile("new_products.sql", sql_payload, content_type="application/sql")
+        response = self.client.post(
+            reverse("core:data_exchange"),
+            {"dataset": "products", "data_file": upload},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Schema Validated")
+        prod = Product.objects.get(sku="SKU-SQL-999")
+        self.assertEqual(prod.inventory.quantity_on_hand, 14)
+
+    def test_invalid_schema_upload_rolls_back_completely(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        before_count = Product.objects.count()
+        bad_csv = SimpleUploadedFile(
+            "bad.csv",
+            b"sku,name,category_slug,supplier_name,unit_cost,selling_price\n"
+            b"SKU-GOOD-1,Good Item,peripherals,Apex Precision Ltd,10.00,20.00\n"
+            b"SKU-BAD-2,Bad Item,non-existent-cat,Apex Precision Ltd,10.00,20.00\n",
+            content_type="text/csv",
+        )
+        response = self.client.post(
+            reverse("core:data_exchange"),
+            {"dataset": "products", "data_file": bad_csv},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Transaction Rolled Back")
+        self.assertEqual(Product.objects.count(), before_count)
+
+    def test_csv_exports_stream_clean_non_pii_data(self):
+        for export_key in ("products", "inventory", "orders", "profitability", "stock_movements"):
+            with self.subTest(export_key=export_key):
+                resp = self.client.get(reverse("core:export_dataset_csv", args=[export_key]))
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp["Content-Type"], "text/csv; charset=utf-8")
+                body = resp.content.decode("utf-8")
+                for customer in Customer.objects.all():
+                    self.assertNotIn(customer.full_name, body)
+                    self.assertNotIn(customer.email, body)
+

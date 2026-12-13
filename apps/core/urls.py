@@ -1,4 +1,4 @@
-"""URL routing definitions for the Core Operations Intelligence Dashboard."""
+﻿"""URL routing definitions for the Core Operations Intelligence Dashboard."""
 
 from django.urls import path
 
@@ -16,4 +16,6 @@ urlpatterns = [
     path("customers/", views.customers_segments, name="customers_segments"),
     path("returns/", views.returns_analysis, name="returns_analysis"),
     path("analyst/", views.ai_analyst, name="ai_analyst"),
+    path("data-exchange/", views.data_exchange, name="data_exchange"),
+    path("data-exchange/export/<str:export_key>/", views.export_dataset_csv, name="export_dataset_csv"),
 ]

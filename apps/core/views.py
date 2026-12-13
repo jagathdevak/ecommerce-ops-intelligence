@@ -468,3 +468,59 @@ def ai_analyst(request: HttpRequest) -> HttpResponse:
         milestone_label="Scheduled: Milestone 6",
         planned_scope="Session-bounded conversation history, prompt library, tool/status diagnostics, and read-only guardrails via ask_agent().",
     )
+
+
+def data_exchange(request: HttpRequest) -> HttpResponse:
+    """
+    Renders the Schema-Validated SQL/CSV/JSON Data Import & CSV Export Center.
+    Validates uploaded schemas atomically and provides downloadable sample templates.
+    """
+    from apps.core.data_exchange import (
+        DATASET_SCHEMAS,
+        SchemaValidationError,
+        validate_and_import_dataset,
+    )
+
+    selected_dataset = request.POST.get("dataset", "products")
+    import_result = None
+    import_errors: list[str] = []
+
+    if request.method == "POST":
+        uploaded_file = request.FILES.get("data_file")
+        if not uploaded_file:
+            import_errors = ["Please choose a .csv, .json, or .sql file to upload."]
+        elif uploaded_file.size > 2 * 1024 * 1024:
+            import_errors = ["Uploaded file exceeds the 2 MB safety limit."]
+        else:
+            try:
+                import_result = validate_and_import_dataset(
+                    dataset_key=selected_dataset,
+                    filename=uploaded_file.name,
+                    raw_bytes=uploaded_file.read(),
+                )
+            except SchemaValidationError as exc:
+                import_errors = exc.errors
+
+    context = {
+        **_base_context("data_exchange"),
+        "schemas": DATASET_SCHEMAS,
+        "selected_dataset": selected_dataset,
+        "import_result": import_result,
+        "import_errors": import_errors,
+    }
+    return render(request, "dashboard/data_exchange.html", context=context)
+
+
+def export_dataset_csv(request: HttpRequest, export_key: str) -> HttpResponse:
+    """Streams a clean, non-PII CSV export for real-world reporting and spreadsheet workflows."""
+    from django.http import Http404
+    from apps.core.data_exchange import generate_csv_export
+
+    try:
+        filename, csv_content = generate_csv_export(export_key)
+    except ValueError as exc:
+        raise Http404(str(exc))
+
+    response = HttpResponse(csv_content, content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
