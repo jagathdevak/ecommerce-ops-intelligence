@@ -276,3 +276,90 @@ class Milestone4OperationalServicesTests(TestCase):
         self.assertEqual(inv_data["kpis"]["low_stock_count"], 1)
         self.assertEqual(inv_data["inventory_rows"][0]["deficit"], 1)
         self.assertEqual(inv_data["recent_movements"][0]["quantity_delta"], -3)
+
+
+class Milestone5CustomersAndReturnsServiceTests(TestCase):
+    """Tests non-PII Customers & Segments and recorded-only Returns Analysis services."""
+
+    def setUp(self):
+        from apps.analytics.services import (
+            get_customers_segments_analytics,
+            get_returns_analysis_analytics,
+        )
+        self.get_customers = get_customers_segments_analytics
+        self.get_returns = get_returns_analysis_analytics
+
+        cat = Category.objects.create(name="Audio", slug="audio")
+        sup = Supplier.objects.create(name="WaveCorp", lead_time_days=3)
+        self.mic = Product.objects.create(
+            sku="SKU-M5-MIC",
+            name="Studio Mic",
+            category=cat,
+            supplier=sup,
+            unit_cost=Decimal("30.00"),
+            selling_price=Decimal("100.00"),
+        )
+        InventoryRecord.objects.create(product=self.mic, quantity_on_hand=50, reorder_point=5, safety_stock=2)
+
+        self.vip = Customer.objects.create(
+            customer_code="CUST-M5-VIP",
+            full_name="Kavya Iyer",
+            email="kavya@example.com",
+            region="South",
+            segment=Customer.Segment.VIP,
+        )
+        self.retail = Customer.objects.create(
+            customer_code="CUST-M5-RET",
+            full_name="Arjun Das",
+            email="arjun@example.com",
+            region="North",
+            segment=Customer.Segment.RETAIL,
+        )
+
+        # VIP valid order: 4 units = $400
+        o1 = create_order_with_items(
+            order_number="ORD-M5-01",
+            customer=self.vip,
+            line_items=[{"product": self.mic, "quantity": 4}],
+        )
+        transition_order_status(o1, Order.Status.DELIVERED)
+
+        # Retail returned order: 1 unit = $100
+        o2 = create_order_with_items(
+            order_number="ORD-M5-02",
+            customer=self.retail,
+            line_items=[{"product": self.mic, "quantity": 1}],
+        )
+        transition_order_status(o2, Order.Status.RETURNED)
+
+        # Retail cancelled order (excluded from return denominator): 2 units
+        o3 = create_order_with_items(
+            order_number="ORD-M5-03",
+            customer=self.retail,
+            line_items=[{"product": self.mic, "quantity": 2}],
+        )
+        transition_order_status(o3, Order.Status.CANCELLED)
+
+    def test_customers_segments_non_pii_and_accurate_spend(self):
+        data = self.get_customers()
+        self.assertEqual(data["kpis"]["total_customers"], 2)
+        self.assertEqual(data["kpis"]["active_buyers"], 1)
+        self.assertEqual(data["kpis"]["valid_orders"], 1)
+        self.assertEqual(data["kpis"]["total_revenue"], Decimal("400.00"))
+        self.assertEqual(data["kpis"]["avg_revenue_per_customer"], Decimal("200.00"))
+
+        for row in data["cohort_rows"]:
+            self.assertNotIn("full_name", row)
+            self.assertNotIn("email", row)
+
+    def test_returns_analysis_recorded_returns_and_small_sample_flag(self):
+        data = self.get_returns()
+        # 1 returned out of 2 non-cancelled orders (o3 cancelled excluded) = 50.00%
+        self.assertEqual(data["kpis"]["returned_orders"], 1)
+        self.assertEqual(data["kpis"]["non_cancelled_orders"], 2)
+        self.assertEqual(data["kpis"]["order_return_rate_pct"], Decimal("50.00"))
+        # 1 returned unit out of 5 non-cancelled units = 20.00%
+        self.assertEqual(data["kpis"]["returned_units"], 1)
+        self.assertEqual(data["kpis"]["unit_return_rate_pct"], Decimal("20.00"))
+        self.assertEqual(data["kpis"]["returned_value"], Decimal("100.00"))
+        self.assertTrue(data["product_returns"][0]["is_small_sample"])

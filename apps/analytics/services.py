@@ -1125,3 +1125,401 @@ def get_inventory_intelligence_analytics(filters: dict | None = None) -> dict:
         "charts": charts,
         "has_data": len(inventory_rows) > 0,
     }
+
+
+def get_customers_segments_analytics(filters: dict | None = None) -> dict:
+    """
+    Computes non-PII Customers & Segments cohort intelligence (Milestone 5).
+    Supports segment and region filters. Aggregates Order and OrderItem rollups
+    separately by customer_id to prevent Cartesian join duplication.
+    Never exposes full_name or email.
+    """
+    filters = filters or {}
+    customers_qs = Customer.objects.all()
+
+    segment_filter = filters.get("segment")
+    region_filter = filters.get("region")
+
+    if segment_filter:
+        customers_qs = customers_qs.filter(segment=segment_filter)
+    if region_filter:
+        customers_qs = customers_qs.filter(region=region_filter)
+
+    customers = list(customers_qs.order_by("customer_code"))
+    customer_ids = [c.id for c in customers]
+
+    line_rev_expr = ExpressionWrapper(
+        F("quantity") * F("unit_price_at_sale"),
+        output_field=DecimalField_high_precision(),
+    )
+
+    stats_by_customer_id: dict[int, dict] = {}
+    if customer_ids:
+        valid_item_rows = (
+            OrderItem.objects.filter(
+                order__customer_id__in=customer_ids,
+                order__status__in=VALID_ORDER_STATUSES,
+            )
+            .values(customer_id=F("order__customer_id"))
+            .annotate(
+                valid_orders=Count("order_id", distinct=True),
+                units_purchased=Coalesce(Sum("quantity"), 0),
+                total_spend=Coalesce(Sum(line_rev_expr), Decimal("0.00")),
+            )
+        )
+        for row in valid_item_rows:
+            stats_by_customer_id[row["customer_id"]] = row
+
+    segment_label_map = dict(Customer.Segment.choices)
+    segment_acc: dict[str, dict] = {}
+    region_acc: dict[str, dict] = {}
+    cohort_rows = []
+
+    total_valid_orders = 0
+    total_valid_revenue = Decimal("0.00")
+    active_buyer_count = 0
+
+    for cust in customers:
+        stats = stats_by_customer_id.get(cust.id, {})
+        valid_orders = stats.get("valid_orders", 0)
+        units_purchased = stats.get("units_purchased", 0)
+        total_spend = _quantize_money(stats.get("total_spend", Decimal("0.00")))
+        avg_order_value = (
+            _quantize_money(total_spend / Decimal(valid_orders))
+            if valid_orders > 0
+            else Decimal("0.00")
+        )
+
+        if valid_orders > 0:
+            active_buyer_count += 1
+        total_valid_orders += valid_orders
+        total_valid_revenue += total_spend
+
+        seg_code = cust.segment
+        seg_label = segment_label_map.get(seg_code, seg_code)
+        if seg_code not in segment_acc:
+            segment_acc[seg_code] = {
+                "segment": seg_code,
+                "segment_label": seg_label,
+                "customer_count": 0,
+                "valid_orders": 0,
+                "units_purchased": 0,
+                "revenue": Decimal("0.00"),
+            }
+        segment_acc[seg_code]["customer_count"] += 1
+        segment_acc[seg_code]["valid_orders"] += valid_orders
+        segment_acc[seg_code]["units_purchased"] += units_purchased
+        segment_acc[seg_code]["revenue"] += total_spend
+
+        reg_name = cust.region
+        if reg_name not in region_acc:
+            region_acc[reg_name] = {
+                "region": reg_name,
+                "customer_count": 0,
+                "valid_orders": 0,
+                "revenue": Decimal("0.00"),
+            }
+        region_acc[reg_name]["customer_count"] += 1
+        region_acc[reg_name]["valid_orders"] += valid_orders
+        region_acc[reg_name]["revenue"] += total_spend
+
+        cohort_rows.append(
+            {
+                "customer_code": cust.customer_code,
+                "segment": seg_code,
+                "segment_label": seg_label,
+                "region": reg_name,
+                "valid_orders": valid_orders,
+                "units_purchased": units_purchased,
+                "total_spend": total_spend,
+                "avg_order_value": avg_order_value,
+            }
+        )
+
+    total_customers = len(customers)
+    total_valid_revenue = _quantize_money(total_valid_revenue)
+    avg_revenue_per_customer = (
+        _quantize_money(total_valid_revenue / Decimal(total_customers))
+        if total_customers > 0
+        else Decimal("0.00")
+    )
+
+    segment_breakdown = sorted(
+        segment_acc.values(),
+        key=lambda r: (r["revenue"], r["customer_count"], r["segment"]),
+        reverse=True,
+    )
+    for seg_row in segment_breakdown:
+        seg_row["revenue"] = _quantize_money(seg_row["revenue"])
+        seg_row["avg_spend_per_customer"] = (
+            _quantize_money(seg_row["revenue"] / Decimal(seg_row["customer_count"]))
+            if seg_row["customer_count"] > 0
+            else Decimal("0.00")
+        )
+        seg_row["revenue_share_pct"] = (
+            ((seg_row["revenue"] / total_valid_revenue) * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if total_valid_revenue > Decimal("0.00")
+            else Decimal("0.00")
+        )
+
+    region_breakdown = sorted(
+        region_acc.values(),
+        key=lambda r: (r["revenue"], r["customer_count"], r["region"]),
+        reverse=True,
+    )
+    for reg_row in region_breakdown:
+        reg_row["revenue"] = _quantize_money(reg_row["revenue"])
+        reg_row["customer_share_pct"] = (
+            ((Decimal(reg_row["customer_count"]) / Decimal(total_customers)) * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if total_customers > 0
+            else Decimal("0.00")
+        )
+
+    cohort_ranked = sorted(
+        cohort_rows,
+        key=lambda r: (r["total_spend"], r["valid_orders"], r["customer_code"]),
+        reverse=True,
+    )
+
+    charts = {
+        "segment_revenue": {
+            "labels": [r["segment_label"] for r in segment_breakdown],
+            "revenue": [float(r["revenue"]) for r in segment_breakdown],
+            "customers": [r["customer_count"] for r in segment_breakdown],
+            "has_data": len(segment_breakdown) > 0,
+        },
+        "region_distribution": {
+            "labels": [r["region"] for r in region_breakdown],
+            "customers": [r["customer_count"] for r in region_breakdown],
+            "revenue": [float(r["revenue"]) for r in region_breakdown],
+            "has_data": len(region_breakdown) > 0,
+        },
+    }
+
+    return {
+        "kpis": {
+            "total_customers": total_customers,
+            "active_buyers": active_buyer_count,
+            "valid_orders": total_valid_orders,
+            "total_revenue": total_valid_revenue,
+            "avg_revenue_per_customer": avg_revenue_per_customer,
+        },
+        "segment_breakdown": segment_breakdown,
+        "region_breakdown": region_breakdown,
+        "cohort_rows": cohort_ranked,
+        "charts": charts,
+        "has_data": total_customers > 0,
+    }
+
+
+def get_returns_analysis_analytics(filters: dict | None = None) -> dict:
+    """
+    Computes product, category, and order-level return rates backed strictly by
+    recorded RETURNED orders (Milestone 5).
+    Excludes CANCELLED orders from return-rate denominators and flags small sample sizes (< 10 units).
+    Never exposes customer PII.
+    """
+    filters = filters or {}
+    non_cancelled_items = _build_filtered_order_item_queryset(filters, valid_only=False).exclude(
+        order__status=Order.Status.CANCELLED
+    )
+    returned_items = non_cancelled_items.filter(order__status=Order.Status.RETURNED)
+
+    line_rev_expr = ExpressionWrapper(
+        F("quantity") * F("unit_price_at_sale"),
+        output_field=DecimalField_high_precision(),
+    )
+
+    overall_non_cancelled = non_cancelled_items.aggregate(
+        non_cancelled_orders=Count("order_id", distinct=True),
+        non_cancelled_units=Coalesce(Sum("quantity"), 0),
+    )
+    overall_returned = returned_items.aggregate(
+        returned_orders=Count("order_id", distinct=True),
+        returned_units=Coalesce(Sum("quantity"), 0),
+        returned_value=Coalesce(Sum(line_rev_expr), Decimal("0.00")),
+    )
+
+    non_cancelled_orders = overall_non_cancelled["non_cancelled_orders"]
+    non_cancelled_units = overall_non_cancelled["non_cancelled_units"]
+    returned_orders = overall_returned["returned_orders"]
+    returned_units = overall_returned["returned_units"]
+    returned_value = _quantize_money(overall_returned["returned_value"])
+
+    order_return_rate_pct = (
+        ((Decimal(returned_orders) / Decimal(non_cancelled_orders)) * Decimal("100")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if non_cancelled_orders > 0
+        else Decimal("0.00")
+    )
+    unit_return_rate_pct = (
+        ((Decimal(returned_units) / Decimal(non_cancelled_units)) * Decimal("100")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        if non_cancelled_units > 0
+        else Decimal("0.00")
+    )
+
+    # Category return breakdown
+    cat_rows = (
+        non_cancelled_items.values(
+            category_name=F("product__category__name"),
+            category_slug=F("product__category__slug"),
+        )
+        .annotate(
+            non_cancelled_units=Coalesce(Sum("quantity"), 0),
+            returned_units=Coalesce(
+                Sum("quantity", filter=Q(order__status=Order.Status.RETURNED)), 0
+            ),
+            returned_orders=Count(
+                "order_id", filter=Q(order__status=Order.Status.RETURNED), distinct=True
+            ),
+            returned_value=Coalesce(
+                Sum(line_rev_expr, filter=Q(order__status=Order.Status.RETURNED)),
+                Decimal("0.00"),
+            ),
+        )
+        .order_by("-returned_units", "category_name")
+    )
+    category_returns = []
+    for row in cat_rows:
+        nc_units = row["non_cancelled_units"]
+        ret_units = row["returned_units"]
+        ret_rate = (
+            ((Decimal(ret_units) / Decimal(nc_units)) * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if nc_units > 0
+            else Decimal("0.00")
+        )
+        category_returns.append(
+            {
+                "category_name": row["category_name"],
+                "category_slug": row["category_slug"],
+                "non_cancelled_units": nc_units,
+                "returned_units": ret_units,
+                "returned_orders": row["returned_orders"],
+                "returned_value": _quantize_money(row["returned_value"]),
+                "return_rate_pct": ret_rate,
+                "is_small_sample": nc_units < 10,
+            }
+        )
+
+    # Product return breakdown
+    prod_rows = (
+        non_cancelled_items.values(
+            sku=F("product__sku"),
+            product_name=F("product__name"),
+            category_name=F("product__category__name"),
+        )
+        .annotate(
+            non_cancelled_units=Coalesce(Sum("quantity"), 0),
+            returned_units=Coalesce(
+                Sum("quantity", filter=Q(order__status=Order.Status.RETURNED)), 0
+            ),
+            returned_orders=Count(
+                "order_id", filter=Q(order__status=Order.Status.RETURNED), distinct=True
+            ),
+            returned_value=Coalesce(
+                Sum(line_rev_expr, filter=Q(order__status=Order.Status.RETURNED)),
+                Decimal("0.00"),
+            ),
+        )
+        .order_by("-returned_units", "-non_cancelled_units", "sku")
+    )
+    product_returns = []
+    for row in prod_rows:
+        nc_units = row["non_cancelled_units"]
+        ret_units = row["returned_units"]
+        ret_rate = (
+            ((Decimal(ret_units) / Decimal(nc_units)) * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if nc_units > 0
+            else Decimal("0.00")
+        )
+        product_returns.append(
+            {
+                "sku": row["sku"],
+                "product_name": row["product_name"],
+                "category_name": row["category_name"],
+                "non_cancelled_units": nc_units,
+                "returned_units": ret_units,
+                "returned_orders": row["returned_orders"],
+                "returned_value": _quantize_money(row["returned_value"]),
+                "return_rate_pct": ret_rate,
+                "is_small_sample": nc_units < 10,
+            }
+        )
+
+    # Recorded RETURNED orders ledger (non-PII, matching active filters)
+    returned_order_ids = list(
+        returned_items.values_list("order_id", flat=True).distinct()
+    )
+    returned_orders_ledger = []
+    if returned_order_ids:
+        ret_orders_qs = (
+            Order.objects.select_related("customer")
+            .filter(id__in=returned_order_ids)
+            .annotate(
+                item_units=Coalesce(Sum("items__quantity"), 0),
+                order_value=Coalesce(
+                    Sum(
+                        ExpressionWrapper(
+                            F("items__quantity") * F("items__unit_price_at_sale"),
+                            output_field=DecimalField_high_precision(),
+                        )
+                    ),
+                    Decimal("0.00"),
+                ),
+            )
+            .order_by("-ordered_at")[:25]
+        )
+        for ord_obj in ret_orders_qs:
+            returned_orders_ledger.append(
+                {
+                    "order_number": ord_obj.order_number,
+                    "ordered_at": ord_obj.ordered_at,
+                    "customer_code": ord_obj.customer.customer_code,
+                    "segment": ord_obj.customer.segment,
+                    "region": ord_obj.customer.region,
+                    "item_units": ord_obj.item_units,
+                    "order_value": _quantize_money(ord_obj.order_value),
+                }
+            )
+
+    charts = {
+        "category_return_rate": {
+            "labels": [r["category_name"] for r in category_returns],
+            "return_rate_pct": [float(r["return_rate_pct"]) for r in category_returns],
+            "returned_units": [r["returned_units"] for r in category_returns],
+            "has_data": len(category_returns) > 0,
+        },
+        "product_return_rate": {
+            "labels": [f"{r['sku']} — {r['product_name']}" for r in product_returns],
+            "return_rate_pct": [float(r["return_rate_pct"]) for r in product_returns],
+            "returned_units": [r["returned_units"] for r in product_returns],
+            "has_data": len(product_returns) > 0,
+        },
+    }
+
+    return {
+        "kpis": {
+            "returned_orders": returned_orders,
+            "non_cancelled_orders": non_cancelled_orders,
+            "order_return_rate_pct": order_return_rate_pct,
+            "returned_units": returned_units,
+            "unit_return_rate_pct": unit_return_rate_pct,
+            "returned_value": returned_value,
+        },
+        "category_returns": category_returns,
+        "product_returns": product_returns,
+        "returned_orders_ledger": returned_orders_ledger,
+        "charts": charts,
+        "has_data": non_cancelled_orders > 0,
+    }

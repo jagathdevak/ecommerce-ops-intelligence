@@ -1,0 +1,313 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Returns Analysis — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Returns & Quality Risk Analysis{% endblock %}
+{% block page_subtitle %}Recorded return rates by product and category (non-cancelled denominator with small-sample disclosures){% endblock %}
+
+{% block filter_bar %}
+<section class="filter-bar" aria-label="Returns Filters">
+    <form method="get" class="filter-grid">
+        <div class="filter-field">
+            <label for="id_date_from">Date From</label>
+            <input type="date" id="id_date_from" name="date_from" class="filter-control" value="{{ filters.date_from }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_date_to">Date To</label>
+            <input type="date" id="id_date_to" name="date_to" class="filter-control" value="{{ filters.date_to }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_category">Product Category</label>
+            <select id="id_category" name="category" class="filter-control">
+                <option value="">All Categories</option>
+                {% for cat in filter_options.categories %}
+                <option value="{{ cat.slug }}" {% if filters.category == cat.slug %}selected{% endif %}>{{ cat.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_product">Product SKU</label>
+            <select id="id_product" name="product" class="filter-control">
+                <option value="">All Products</option>
+                {% for prod in filter_options.products %}
+                <option value="{{ prod.sku }}" {% if filters.product == prod.sku %}selected{% endif %}>{{ prod.sku }} — {{ prod.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn-primary">Apply Filters</button>
+            {% if filters.has_active_filters %}
+            <a href="{% url 'core:returns_analysis' %}" class="btn-secondary">Reset</a>
+            {% endif %}
+        </div>
+    </form>
+    {% if filter_warnings %}
+    <div style="margin-top: 0.65rem;">
+        {% for warn in filter_warnings %}
+        <span class="badge badge-warn">{{ warn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block content %}
+<!-- 4 Returns KPI Cards -->
+<section class="kpi-grid">
+    <div class="card">
+        <div class="kpi-label">Order Return Rate</div>
+        <div class="kpi-value {% if kpis.order_return_rate_pct > 0 %}text-warn{% else %}text-success{% endif %}">
+            {{ kpis.order_return_rate_pct }}%
+        </div>
+        <div class="kpi-sub">{{ kpis.returned_orders }} returned / {{ kpis.non_cancelled_orders }} non-cancelled orders</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Unit Return Rate</div>
+        <div class="kpi-value">{{ kpis.unit_return_rate_pct }}%</div>
+        <div class="kpi-sub">{{ kpis.returned_units }} unit{{ kpis.returned_units|pluralize }} returned across selection</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Recorded Return Orders</div>
+        <div class="kpi-value">{{ kpis.returned_orders }}</div>
+        <div class="kpi-sub">Orders explicitly in RETURNED status</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Returned Merchandise Value</div>
+        <div class="kpi-value text-warn">${{ kpis.returned_value }}</div>
+        <div class="kpi-sub">Valued at historical unit_price_at_sale</div>
+    </div>
+</section>
+
+<!-- Charts Row -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Return Rate % by Category</span>
+            <span class="badge">Category Quality</span>
+        </h2>
+        {% if charts.category_return_rate.has_data %}
+        <div class="chart-box">
+            <canvas id="categoryReturnRateChart" aria-label="Return Rate by Category"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No non-cancelled category orders match the active filter criteria.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Return Rate % by Product SKU</span>
+            <span class="badge">SKU Defect Watch</span>
+        </h2>
+        {% if charts.product_return_rate.has_data %}
+        <div class="chart-box">
+            <canvas id="productReturnRateChart" aria-label="Return Rate by Product SKU"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No product order volume matches the active filter criteria.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Category Return Rate Table -->
+<section class="card" style="margin-bottom: 1.4rem;">
+    <h2>
+        <span>Category Return Rate Breakdown</span>
+        <span class="badge">{{ category_returns|length }} Categor{{ category_returns|length|pluralize:"y,ies" }}</span>
+    </h2>
+    {% if category_returns %}
+    <table>
+        <thead>
+            <tr>
+                <th>Category</th>
+                <th>Non-Cancelled Units</th>
+                <th>Returned Units</th>
+                <th>Return Rate %</th>
+                <th>Returned Value</th>
+                <th>Sample Notice</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in category_returns %}
+            <tr>
+                <td><strong>{{ row.category_name }}</strong></td>
+                <td>{{ row.non_cancelled_units }}</td>
+                <td>{{ row.returned_units }}</td>
+                <td class="{% if row.return_rate_pct > 0 %}text-warn{% else %}text-success{% endif %}">
+                    <strong>{{ row.return_rate_pct }}%</strong>
+                </td>
+                <td>${{ row.returned_value }}</td>
+                <td>
+                    {% if row.is_small_sample %}
+                    <span class="badge badge-warn">Small Sample (<10 units)</span>
+                    {% else %}
+                    <span class="badge badge-success">Adequate Sample</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No category return metrics available for the active filters.</p>
+    {% endif %}
+</section>
+
+<!-- Product Return Rate Table -->
+<section class="card" style="margin-bottom: 1.4rem;">
+    <h2>
+        <span>Product SKU Return Rate & Sample Disclosure</span>
+        <span class="badge">{{ product_returns|length }} SKU{{ product_returns|length|pluralize }}</span>
+    </h2>
+    {% if product_returns %}
+    <table>
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Product</th>
+                <th>Category</th>
+                <th>Non-Cancelled Units</th>
+                <th>Returned Units</th>
+                <th>Return Rate %</th>
+                <th>Sample Disclosure</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in product_returns %}
+            <tr>
+                <td><code>{{ row.sku }}</code></td>
+                <td><strong>{{ row.product_name }}</strong></td>
+                <td>{{ row.category_name }}</td>
+                <td>{{ row.non_cancelled_units }}</td>
+                <td>{{ row.returned_units }}</td>
+                <td class="{% if row.return_rate_pct > 0 %}text-warn{% else %}text-success{% endif %}">
+                    <strong>{{ row.return_rate_pct }}%</strong>
+                </td>
+                <td>
+                    {% if row.is_small_sample %}
+                    <span class="badge badge-warn">Small Sample (<10 units)</span>
+                    {% else %}
+                    <span class="badge badge-success">Adequate Sample</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No product volume matches the selected filter criteria.</p>
+    {% endif %}
+</section>
+
+<!-- Recorded Returned Orders Ledger -->
+<section class="card">
+    <h2>
+        <span>Recorded Returned Orders Ledger (Non-PII)</span>
+        <span class="badge">{{ returned_orders_ledger|length }} Recorded Return{{ returned_orders_ledger|length|pluralize }}</span>
+    </h2>
+    {% if returned_orders_ledger %}
+    <table>
+        <thead>
+            <tr>
+                <th>Order Ref</th>
+                <th>Ordered At</th>
+                <th>Customer Code</th>
+                <th>Segment / Region</th>
+                <th>Units</th>
+                <th>Returned Value</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for ord in returned_orders_ledger %}
+            <tr>
+                <td><code>{{ ord.order_number }}</code></td>
+                <td>{{ ord.ordered_at|date:"M d, Y H:i" }}</td>
+                <td><code>{{ ord.customer_code }}</code></td>
+                <td>{{ ord.segment }} ({{ ord.region }})</td>
+                <td>{{ ord.item_units }}</td>
+                <td class="text-warn"><strong>${{ ord.order_value }}</strong></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">Zero recorded RETURNED orders exist for the active filter selection.</p>
+    {% endif %}
+</section>
+
+{{ charts|json_script:"returns-charts-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("returns-charts-data");
+    if (!payloadEl || typeof Chart === "undefined") return;
+    const charts = JSON.parse(payloadEl.textContent);
+
+    const catCanvas = document.getElementById("categoryReturnRateChart");
+    if (catCanvas && charts.category_return_rate.has_data) {
+        new Chart(catCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.category_return_rate.labels,
+                datasets: [{
+                    label: "Unit Return Rate (%)",
+                    data: charts.category_return_rate.return_rate_pct,
+                    backgroundColor: "rgba(245, 158, 11, 0.78)",
+                    borderColor: "#f59e0b",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+                    y: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { color: "#94a3b8", callback: (v) => v + "%" },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    }
+                }
+            }
+        });
+    }
+
+    const prodCanvas = document.getElementById("productReturnRateChart");
+    if (prodCanvas && charts.product_return_rate.has_data) {
+        new Chart(prodCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.product_return_rate.labels,
+                datasets: [{
+                    label: "Unit Return Rate (%)",
+                    data: charts.product_return_rate.return_rate_pct,
+                    backgroundColor: "rgba(239, 68, 68, 0.75)",
+                    borderColor: "#ef4444",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        max: 100,
+                        ticks: { color: "#94a3b8", callback: (v) => v + "%" },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    },
+                    y: { ticks: { color: "#94a3b8" }, grid: { display: false } }
+                }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

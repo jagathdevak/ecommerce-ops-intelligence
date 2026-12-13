@@ -1,0 +1,277 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Customers & Segments — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Customers & Segments Intelligence{% endblock %}
+{% block page_subtitle %}Privacy-safe cohort distribution, regional footprint, and segment purchasing behavior (zero PII){% endblock %}
+
+{% block filter_bar %}
+<section class="filter-bar" aria-label="Customer Cohort Filters">
+    <form method="get" class="filter-grid">
+        <div class="filter-field">
+            <label for="id_segment">Customer Segment</label>
+            <select id="id_segment" name="segment" class="filter-control">
+                <option value="">All Segments</option>
+                {% for code, label in segment_choices %}
+                <option value="{{ code }}" {% if filters.segment == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_region">Geographic Region</label>
+            <select id="id_region" name="region" class="filter-control">
+                <option value="">All Regions</option>
+                {% for reg in regions %}
+                <option value="{{ reg }}" {% if filters.region == reg %}selected{% endif %}>{{ reg }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn-primary">Apply Filters</button>
+            {% if filters.has_active_filters %}
+            <a href="{% url 'core:customers_segments' %}" class="btn-secondary">Reset</a>
+            {% endif %}
+        </div>
+    </form>
+    {% if filter_warnings %}
+    <div style="margin-top: 0.65rem;">
+        {% for warn in filter_warnings %}
+        <span class="badge badge-warn">{{ warn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block content %}
+<!-- 4 Non-PII Cohort KPI Cards -->
+<section class="kpi-grid">
+    <div class="card">
+        <div class="kpi-label">Cohort Accounts</div>
+        <div class="kpi-value">{{ kpis.total_customers }}</div>
+        <div class="kpi-sub">{{ kpis.active_buyers }} active buyer{{ kpis.active_buyers|pluralize }} with valid orders</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Valid Cohort Orders</div>
+        <div class="kpi-value">{{ kpis.valid_orders }}</div>
+        <div class="kpi-sub">Excludes cancelled & returned orders</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Cohort Valid Revenue</div>
+        <div class="kpi-value text-success">${{ kpis.total_revenue }}</div>
+        <div class="kpi-sub">Historical valid order spend across selection</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Avg Revenue / Account</div>
+        <div class="kpi-value">${{ kpis.avg_revenue_per_customer }}</div>
+        <div class="kpi-sub">Cohort revenue divided by cohort accounts</div>
+    </div>
+</section>
+
+<!-- Charts Row -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Valid Revenue by Customer Segment</span>
+            <span class="badge">Segment Economics</span>
+        </h2>
+        {% if charts.segment_revenue.has_data %}
+        <div class="chart-box">
+            <canvas id="segmentRevenueChart" aria-label="Valid Revenue by Customer Segment"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No customer cohorts match the active filter criteria.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Accounts by Geographic Region</span>
+            <span class="badge">Regional Mix</span>
+        </h2>
+        {% if charts.region_distribution.has_data %}
+        <div class="chart-box">
+            <canvas id="regionDonutChart" aria-label="Accounts by Geographic Region"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No regional customer distribution available for the active filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Segment & Regional Breakdown Tables -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Segment Performance Summary</span>
+            <span class="badge">{{ segment_breakdown|length }} Segment{{ segment_breakdown|length|pluralize }}</span>
+        </h2>
+        {% if segment_breakdown %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Segment</th>
+                    <th>Accounts</th>
+                    <th>Valid Orders</th>
+                    <th>Valid Revenue</th>
+                    <th>Avg / Account</th>
+                    <th>Share</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for seg in segment_breakdown %}
+                <tr>
+                    <td><strong>{{ seg.segment_label }}</strong></td>
+                    <td>{{ seg.customer_count }}</td>
+                    <td>{{ seg.valid_orders }}</td>
+                    <td class="text-success">${{ seg.revenue }}</td>
+                    <td>${{ seg.avg_spend_per_customer }}</td>
+                    <td>{{ seg.revenue_share_pct }}%</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No segment metrics found.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Regional Footprint Summary</span>
+            <span class="badge">{{ region_breakdown|length }} Region{{ region_breakdown|length|pluralize }}</span>
+        </h2>
+        {% if region_breakdown %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Region</th>
+                    <th>Accounts</th>
+                    <th>Account Share</th>
+                    <th>Valid Orders</th>
+                    <th>Valid Revenue</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for reg in region_breakdown %}
+                <tr>
+                    <td><strong>{{ reg.region }}</strong></td>
+                    <td>{{ reg.customer_count }}</td>
+                    <td>{{ reg.customer_share_pct }}%</td>
+                    <td>{{ reg.valid_orders }}</td>
+                    <td class="text-success">${{ reg.revenue }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No regional metrics found.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Non-PII Cohort Account Ledger -->
+<section class="card">
+    <h2>
+        <span>Anonymized Cohort Account Ledger (Non-PII)</span>
+        <span class="badge">Code & Segment Only</span>
+    </h2>
+    {% if cohort_rows %}
+    <table>
+        <thead>
+            <tr>
+                <th>Customer Code</th>
+                <th>Segment</th>
+                <th>Region</th>
+                <th>Valid Orders</th>
+                <th>Units Purchased</th>
+                <th>Avg Order Value</th>
+                <th>Total Valid Spend</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in cohort_rows %}
+            <tr>
+                <td><code>{{ row.customer_code }}</code></td>
+                <td><span class="badge">{{ row.segment_label }}</span></td>
+                <td>{{ row.region }}</td>
+                <td>{{ row.valid_orders }}</td>
+                <td>{{ row.units_purchased }}</td>
+                <td>${{ row.avg_order_value }}</td>
+                <td class="text-success"><strong>${{ row.total_spend }}</strong></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No customer accounts match the selected filter criteria.</p>
+    {% endif %}
+</section>
+
+{{ charts|json_script:"customers-charts-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("customers-charts-data");
+    if (!payloadEl || typeof Chart === "undefined") return;
+    const charts = JSON.parse(payloadEl.textContent);
+
+    const palette = ["#38bdf8", "#22c55e", "#a855f7", "#f59e0b", "#f43f5e"];
+
+    const segCanvas = document.getElementById("segmentRevenueChart");
+    if (segCanvas && charts.segment_revenue.has_data) {
+        new Chart(segCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.segment_revenue.labels,
+                datasets: [{
+                    label: "Valid Revenue ($)",
+                    data: charts.segment_revenue.revenue,
+                    backgroundColor: "rgba(56, 189, 248, 0.80)",
+                    borderColor: "#38bdf8",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", callback: (v) => "$" + v },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    }
+                }
+            }
+        });
+    }
+
+    const regCanvas = document.getElementById("regionDonutChart");
+    if (regCanvas && charts.region_distribution.has_data) {
+        new Chart(regCanvas, {
+            type: "doughnut",
+            data: {
+                labels: charts.region_distribution.labels,
+                datasets: [{
+                    data: charts.region_distribution.customers,
+                    backgroundColor: palette,
+                    borderColor: "#0f172a",
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: "right", labels: { color: "#f1f5f9" } }
+                }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

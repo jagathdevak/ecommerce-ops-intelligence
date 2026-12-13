@@ -10,11 +10,13 @@ from django.shortcuts import render
 
 from apps.ai_agent.agent import ask_agent
 from apps.analytics.services import (
+    get_customers_segments_analytics,
     get_inventory_intelligence_analytics,
     get_orders_fulfilment_analytics,
     get_overview_dashboard_data,
     get_products_categories_analytics,
     get_profitability_analytics,
+    get_returns_analysis_analytics,
     get_sales_analytics,
     get_sales_profit_filter_options,
 )
@@ -90,8 +92,8 @@ def _parse_date_range(request: HttpRequest, service_filters: dict, warnings: lis
 
 def _parse_sales_profit_filters(request: HttpRequest) -> tuple[dict, dict, list[str]]:
     """
-    Validates GET parameters (date_from, date_to, category, product) for Sales & Profitability.
-    Returns (service_filters, raw_form_values, validation_warnings).
+    Validates GET parameters (date_from, date_to, category, product) for Sales,
+    Profitability, and Returns Analysis.
     """
     warnings: list[str] = []
     service_filters: dict = {}
@@ -233,6 +235,39 @@ def _parse_inventory_filters(request: HttpRequest) -> tuple[dict, dict, list[str
     return service_filters, form_values, warnings
 
 
+def _parse_customers_filters(request: HttpRequest) -> tuple[dict, dict, list[str]]:
+    """Validates GET parameters (segment, region) for Customers & Segments."""
+    warnings: list[str] = []
+    service_filters: dict = {}
+
+    raw_segment = request.GET.get("segment", "").strip().upper()
+    raw_region = request.GET.get("region", "").strip()
+
+    valid_segments = set(Customer.Segment.values)
+    valid_regions = set(Customer.objects.values_list("region", flat=True).distinct())
+
+    if raw_segment:
+        if raw_segment in valid_segments:
+            service_filters["segment"] = raw_segment
+        else:
+            warnings.append("Unknown customer segment filter ignored.")
+            raw_segment = ""
+
+    if raw_region:
+        if raw_region in valid_regions:
+            service_filters["region"] = raw_region
+        else:
+            warnings.append("Unknown region filter ignored.")
+            raw_region = ""
+
+    form_values = {
+        "segment": raw_segment,
+        "region": raw_region,
+        "has_active_filters": bool(service_filters),
+    }
+    return service_filters, form_values, warnings
+
+
 def system_overview(request: HttpRequest) -> HttpResponse:
     """Renders the main Overview dashboard and handles inline read-only AI Q&A."""
     overview_data = get_overview_dashboard_data()
@@ -360,6 +395,49 @@ def inventory_intelligence(request: HttpRequest) -> HttpResponse:
     return render(request, "dashboard/inventory_intelligence.html", context=context)
 
 
+def customers_segments(request: HttpRequest) -> HttpResponse:
+    """Renders the non-PII Customers & Segments cohort intelligence dashboard (Milestone 5)."""
+    service_filters, form_values, filter_warnings = _parse_customers_filters(request)
+    analytics = get_customers_segments_analytics(service_filters)
+    regions = list(Customer.objects.order_by("region").values_list("region", flat=True).distinct())
+
+    context = {
+        **_base_context("customers"),
+        "analytics": analytics,
+        "kpis": analytics["kpis"],
+        "segment_breakdown": analytics["segment_breakdown"],
+        "region_breakdown": analytics["region_breakdown"],
+        "cohort_rows": analytics["cohort_rows"],
+        "charts": analytics["charts"],
+        "filters": form_values,
+        "segment_choices": Customer.Segment.choices,
+        "regions": regions,
+        "filter_warnings": filter_warnings,
+    }
+    return render(request, "dashboard/customers_segments.html", context=context)
+
+
+def returns_analysis(request: HttpRequest) -> HttpResponse:
+    """Renders the filtered Returns Analysis dashboard backed by recorded returns (Milestone 5)."""
+    service_filters, form_values, filter_warnings = _parse_sales_profit_filters(request)
+    analytics = get_returns_analysis_analytics(service_filters)
+    filter_options = get_sales_profit_filter_options(selected_category=form_values["category"])
+
+    context = {
+        **_base_context("returns"),
+        "analytics": analytics,
+        "kpis": analytics["kpis"],
+        "category_returns": analytics["category_returns"],
+        "product_returns": analytics["product_returns"],
+        "returned_orders_ledger": analytics["returned_orders_ledger"],
+        "charts": analytics["charts"],
+        "filters": form_values,
+        "filter_options": filter_options,
+        "filter_warnings": filter_warnings,
+    }
+    return render(request, "dashboard/returns_analysis.html", context=context)
+
+
 def _render_milestone_shell(
     request: HttpRequest,
     *,
@@ -379,28 +457,6 @@ def _render_milestone_shell(
         "planned_scope": planned_scope,
     }
     return render(request, "dashboard/_milestone_placeholder.html", context=context)
-
-
-def customers_segments(request: HttpRequest) -> HttpResponse:
-    return _render_milestone_shell(
-        request,
-        active_nav="customers",
-        page_heading="Customers & Segments",
-        page_description="Non-PII cohort distribution, regional footprint, and segment order behavior",
-        milestone_label="Scheduled: Milestone 5",
-        planned_scope="Customer segment distribution, regional distribution, segment order/revenue comparison without exposing PII.",
-    )
-
-
-def returns_analysis(request: HttpRequest) -> HttpResponse:
-    return _render_milestone_shell(
-        request,
-        active_nav="returns",
-        page_heading="Returns Analysis",
-        page_description="Product and category return rates backed strictly by recorded return orders",
-        milestone_label="Scheduled: Milestone 5",
-        planned_scope="Return counts, product/category return rates, small-sample disclosures, and returned order records.",
-    )
 
 
 def ai_analyst(request: HttpRequest) -> HttpResponse:

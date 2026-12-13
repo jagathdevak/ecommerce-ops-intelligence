@@ -42,8 +42,8 @@ class Milestone1NavigationAndLayoutTests(TestCase):
         ("core:orders_fulfilment", "/orders/", "Orders & Fulfilment", "dashboard/orders_fulfilment.html"),
         ("core:products_categories", "/products/", "Products & Categories", "dashboard/products_categories.html"),
         ("core:inventory_intelligence", "/inventory/", "Inventory Intelligence", "dashboard/inventory_intelligence.html"),
-        ("core:customers_segments", "/customers/", "Customers & Segments", "dashboard/_milestone_placeholder.html"),
-        ("core:returns_analysis", "/returns/", "Returns Analysis", "dashboard/_milestone_placeholder.html"),
+        ("core:customers_segments", "/customers/", "Customers & Segments", "dashboard/customers_segments.html"),
+        ("core:returns_analysis", "/returns/", "Returns Analysis", "dashboard/returns_analysis.html"),
         ("core:ai_analyst", "/analyst/", "AI Operations Analyst", "dashboard/_milestone_placeholder.html"),
     )
 
@@ -323,3 +323,59 @@ class OperationsDashboardViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "get_low_stock_products")
         self.assertContains(response, "Low-Stock Reorder Alerts")
+
+
+class Milestone5CustomersAndReturnsViewTests(TestCase):
+    """Verifies Customers & Segments and Returns Analysis views, non-PII compliance, and charts."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo_data")
+
+    def test_customers_segments_page_renders_non_pii_cohorts_and_charts(self):
+        response = self.client.get(reverse("core:customers_segments"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertContains(response, "$2224.76")
+        match = re.search(
+            r'<script id="customers-charts-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        charts = json.loads(match.group(1))
+        self.assertTrue(charts["segment_revenue"]["has_data"])
+
+        for customer in Customer.objects.all():
+            self.assertNotIn(customer.full_name, html)
+            self.assertNotIn(customer.email, html)
+
+    def test_returns_analysis_page_reflects_zero_and_recorded_returns(self):
+        response = self.client.get(reverse("core:returns_analysis"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "0.00%")
+        self.assertContains(response, "Zero recorded RETURNED orders exist")
+
+        # Record a return order and verify /returns/ reflects it
+        customer = Customer.objects.first()
+        product = Product.objects.get(sku="SKU-MON-301")
+        ret_order = Order.objects.create(
+            order_number="ORD-M5-RET-VIEW",
+            customer=customer,
+            status=Order.Status.RETURNED,
+            ordered_at=timezone.now(),
+        )
+        OrderItem.objects.create(
+            order=ret_order,
+            product=product,
+            quantity=1,
+            unit_price_at_sale=product.selling_price,
+            unit_cost_at_sale=product.unit_cost,
+        )
+
+        updated = self.client.get(reverse("core:returns_analysis"))
+        self.assertEqual(updated.status_code, 200)
+        self.assertContains(updated, "25.00%")
+        self.assertContains(updated, "ORD-M5-RET-VIEW")
+        self.assertContains(updated, "Small Sample")
