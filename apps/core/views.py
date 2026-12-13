@@ -10,13 +10,17 @@ from django.shortcuts import render
 
 from apps.ai_agent.agent import ask_agent
 from apps.analytics.services import (
+    get_inventory_intelligence_analytics,
+    get_orders_fulfilment_analytics,
     get_overview_dashboard_data,
+    get_products_categories_analytics,
     get_profitability_analytics,
     get_sales_analytics,
     get_sales_profit_filter_options,
 )
-from apps.catalog.models import Category, Product
+from apps.catalog.models import Category, Product, Supplier
 from apps.core.services import get_system_health_status
+from apps.orders.models import Customer, Order
 
 
 NAV_ITEMS = (
@@ -51,19 +55,10 @@ def _base_context(active_nav: str) -> dict:
     }
 
 
-def _parse_sales_profit_filters(request: HttpRequest) -> tuple[dict, dict, list[str]]:
-    """
-    Validates GET parameters (date_from, date_to, category, product) for Sales & Profitability.
-    Returns (service_filters, raw_form_values, validation_warnings).
-    """
-    warnings: list[str] = []
-    service_filters: dict = {}
-
+def _parse_date_range(request: HttpRequest, service_filters: dict, warnings: list[str]) -> tuple[str, str]:
+    """Shared ISO date range validator returning clean raw string values for form controls."""
     raw_date_from = request.GET.get("date_from", "").strip()
     raw_date_to = request.GET.get("date_to", "").strip()
-    raw_category = request.GET.get("category", "").strip()
-    raw_product = request.GET.get("product", "").strip().upper()
-
     parsed_from = None
     parsed_to = None
 
@@ -90,6 +85,21 @@ def _parse_sales_profit_filters(request: HttpRequest) -> tuple[dict, dict, list[
         raw_date_from = ""
         raw_date_to = ""
 
+    return raw_date_from, raw_date_to
+
+
+def _parse_sales_profit_filters(request: HttpRequest) -> tuple[dict, dict, list[str]]:
+    """
+    Validates GET parameters (date_from, date_to, category, product) for Sales & Profitability.
+    Returns (service_filters, raw_form_values, validation_warnings).
+    """
+    warnings: list[str] = []
+    service_filters: dict = {}
+
+    raw_date_from, raw_date_to = _parse_date_range(request, service_filters, warnings)
+    raw_category = request.GET.get("category", "").strip()
+    raw_product = request.GET.get("product", "").strip().upper()
+
     if raw_category:
         if Category.objects.filter(slug=raw_category).exists():
             service_filters["category"] = raw_category
@@ -112,6 +122,112 @@ def _parse_sales_profit_filters(request: HttpRequest) -> tuple[dict, dict, list[
         "date_to": raw_date_to,
         "category": raw_category,
         "product": raw_product,
+        "has_active_filters": bool(service_filters),
+    }
+    return service_filters, form_values, warnings
+
+
+def _parse_orders_filters(request: HttpRequest) -> tuple[dict, dict, list[str]]:
+    """Validates GET parameters (date_from, date_to, status, segment) for Orders & Fulfilment."""
+    warnings: list[str] = []
+    service_filters: dict = {}
+
+    raw_date_from, raw_date_to = _parse_date_range(request, service_filters, warnings)
+    raw_status = request.GET.get("status", "").strip().upper()
+    raw_segment = request.GET.get("segment", "").strip().upper()
+
+    valid_statuses = set(Order.Status.values)
+    valid_segments = set(Customer.Segment.values)
+
+    if raw_status:
+        if raw_status in valid_statuses:
+            service_filters["status"] = raw_status
+        else:
+            warnings.append("Unknown order status filter ignored.")
+            raw_status = ""
+
+    if raw_segment:
+        if raw_segment in valid_segments:
+            service_filters["segment"] = raw_segment
+        else:
+            warnings.append("Unknown customer segment filter ignored.")
+            raw_segment = ""
+
+    form_values = {
+        "date_from": raw_date_from,
+        "date_to": raw_date_to,
+        "status": raw_status,
+        "segment": raw_segment,
+        "has_active_filters": bool(service_filters),
+    }
+    return service_filters, form_values, warnings
+
+
+def _parse_products_filters(request: HttpRequest) -> tuple[dict, dict, list[str]]:
+    """Validates GET parameters (category, supplier, q) for Products & Categories."""
+    warnings: list[str] = []
+    service_filters: dict = {}
+
+    raw_category = request.GET.get("category", "").strip()
+    raw_supplier = request.GET.get("supplier", "").strip()
+    raw_q = request.GET.get("q", "").strip()[:64]
+
+    if raw_category:
+        if Category.objects.filter(slug=raw_category).exists():
+            service_filters["category"] = raw_category
+        else:
+            warnings.append("Unknown category filter ignored.")
+            raw_category = ""
+
+    if raw_supplier:
+        if raw_supplier.isdigit() and Supplier.objects.filter(id=int(raw_supplier)).exists():
+            service_filters["supplier"] = int(raw_supplier)
+        else:
+            warnings.append("Unknown supplier filter ignored.")
+            raw_supplier = ""
+
+    if raw_q:
+        service_filters["q"] = raw_q
+
+    form_values = {
+        "category": raw_category,
+        "supplier": raw_supplier,
+        "q": raw_q,
+        "has_active_filters": bool(service_filters),
+    }
+    return service_filters, form_values, warnings
+
+
+def _parse_inventory_filters(request: HttpRequest) -> tuple[dict, dict, list[str]]:
+    """Validates GET parameters (category, stock_status, q) for Inventory Intelligence."""
+    warnings: list[str] = []
+    service_filters: dict = {}
+
+    raw_category = request.GET.get("category", "").strip()
+    raw_stock_status = request.GET.get("stock_status", "").strip().upper()
+    raw_q = request.GET.get("q", "").strip()[:64]
+
+    if raw_category:
+        if Category.objects.filter(slug=raw_category).exists():
+            service_filters["category"] = raw_category
+        else:
+            warnings.append("Unknown category filter ignored.")
+            raw_category = ""
+
+    if raw_stock_status:
+        if raw_stock_status in {"LOW", "HEALTHY", "OUT"}:
+            service_filters["stock_status"] = raw_stock_status
+        else:
+            warnings.append("Unknown stock status filter ignored.")
+            raw_stock_status = ""
+
+    if raw_q:
+        service_filters["q"] = raw_q
+
+    form_values = {
+        "category": raw_category,
+        "stock_status": raw_stock_status,
+        "q": raw_q,
         "has_active_filters": bool(service_filters),
     }
     return service_filters, form_values, warnings
@@ -180,6 +296,70 @@ def profitability(request: HttpRequest) -> HttpResponse:
     return render(request, "dashboard/profitability.html", context=context)
 
 
+def orders_fulfilment(request: HttpRequest) -> HttpResponse:
+    """Renders the filtered Orders & Fulfilment pipeline dashboard (Milestone 4)."""
+    service_filters, form_values, filter_warnings = _parse_orders_filters(request)
+    analytics = get_orders_fulfilment_analytics(service_filters)
+
+    context = {
+        **_base_context("orders"),
+        "analytics": analytics,
+        "kpis": analytics["kpis"],
+        "status_breakdown": analytics["status_breakdown"],
+        "daily_volume": analytics["daily_volume"],
+        "order_ledger": analytics["order_ledger"],
+        "charts": analytics["charts"],
+        "filters": form_values,
+        "status_choices": Order.Status.choices,
+        "segment_choices": Customer.Segment.choices,
+        "filter_warnings": filter_warnings,
+    }
+    return render(request, "dashboard/orders_fulfilment.html", context=context)
+
+
+def products_categories(request: HttpRequest) -> HttpResponse:
+    """Renders the filtered Products & Categories catalog intelligence dashboard (Milestone 4)."""
+    service_filters, form_values, filter_warnings = _parse_products_filters(request)
+    analytics = get_products_categories_analytics(service_filters)
+
+    context = {
+        **_base_context("products"),
+        "analytics": analytics,
+        "kpis": analytics["kpis"],
+        "category_summary": analytics["category_summary"],
+        "catalog_rows": analytics["catalog_rows"],
+        "top_by_revenue": analytics["top_by_revenue"],
+        "top_by_units": analytics["top_by_units"],
+        "charts": analytics["charts"],
+        "filters": form_values,
+        "categories": list(Category.objects.order_by("name").values("slug", "name")),
+        "suppliers": list(Supplier.objects.order_by("name").values("id", "name", "lead_time_days")),
+        "filter_warnings": filter_warnings,
+    }
+    return render(request, "dashboard/products_categories.html", context=context)
+
+
+def inventory_intelligence(request: HttpRequest) -> HttpResponse:
+    """Renders the filtered Inventory Intelligence & StockMovement audit dashboard (Milestone 4)."""
+    service_filters, form_values, filter_warnings = _parse_inventory_filters(request)
+    analytics = get_inventory_intelligence_analytics(service_filters)
+
+    context = {
+        **_base_context("inventory"),
+        "analytics": analytics,
+        "kpis": analytics["kpis"],
+        "inventory_rows": analytics["inventory_rows"],
+        "category_distribution": analytics["category_distribution"],
+        "movement_summary": analytics["movement_summary"],
+        "recent_movements": analytics["recent_movements"],
+        "charts": analytics["charts"],
+        "filters": form_values,
+        "categories": list(Category.objects.order_by("name").values("slug", "name")),
+        "filter_warnings": filter_warnings,
+    }
+    return render(request, "dashboard/inventory_intelligence.html", context=context)
+
+
 def _render_milestone_shell(
     request: HttpRequest,
     *,
@@ -199,39 +379,6 @@ def _render_milestone_shell(
         "planned_scope": planned_scope,
     }
     return render(request, "dashboard/_milestone_placeholder.html", context=context)
-
-
-def orders_fulfilment(request: HttpRequest) -> HttpResponse:
-    return _render_milestone_shell(
-        request,
-        active_nav="orders",
-        page_heading="Orders & Fulfilment",
-        page_description="Order lifecycle pipeline, open backlog, and delivery SLA performance",
-        milestone_label="Scheduled: Milestone 4",
-        planned_scope="Order status donut chart, order volume trend, fulfilment stage breakdown, delivery SLA metrics, and order ledger.",
-    )
-
-
-def products_categories(request: HttpRequest) -> HttpResponse:
-    return _render_milestone_shell(
-        request,
-        active_nav="products",
-        page_heading="Products & Categories",
-        page_description="SKU catalog performance, category comparisons, and supplier lead-time context",
-        milestone_label="Scheduled: Milestone 4",
-        planned_scope="Product catalog, top sellers by units and revenue, category comparisons, and SKU performance matrix.",
-    )
-
-
-def inventory_intelligence(request: HttpRequest) -> HttpResponse:
-    return _render_milestone_shell(
-        request,
-        active_nav="inventory",
-        page_heading="Inventory Intelligence",
-        page_description="Stock on hand, reorder thresholds, safety buffers, and StockMovement audit history",
-        milestone_label="Scheduled: Milestone 4",
-        planned_scope="Stock vs. reorder point chart, category inventory distribution, stock movement analysis, and searchable SKU table.",
-    )
 
 
 def customers_segments(request: HttpRequest) -> HttpResponse:

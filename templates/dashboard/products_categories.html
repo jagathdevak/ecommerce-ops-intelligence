@@ -1,0 +1,269 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Products & Categories — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Products & Categories Intelligence{% endblock %}
+{% block page_subtitle %}SKU catalog performance, category comparisons, unit economics, and supplier lead-time context{% endblock %}
+
+{% block filter_bar %}
+<section class="filter-bar" aria-label="Catalog Filters">
+    <form method="get" class="filter-grid">
+        <div class="filter-field">
+            <label for="id_category">Category</label>
+            <select id="id_category" name="category" class="filter-control">
+                <option value="">All Categories</option>
+                {% for cat in categories %}
+                <option value="{{ cat.slug }}" {% if filters.category == cat.slug %}selected{% endif %}>{{ cat.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_supplier">Supplier</label>
+            <select id="id_supplier" name="supplier" class="filter-control">
+                <option value="">All Suppliers</option>
+                {% for sup in suppliers %}
+                <option value="{{ sup.id }}" {% if filters.supplier == sup.id|stringformat:"s" %}selected{% endif %}>
+                    {{ sup.name }} ({{ sup.lead_time_days }}d)
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_q">Search SKU or Name</label>
+            <input type="text" id="id_q" name="q" class="filter-control" placeholder="e.g. SKU-MSE or Monitor" value="{{ filters.q }}">
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn-primary">Apply Filters</button>
+            {% if filters.has_active_filters %}
+            <a href="{% url 'core:products_categories' %}" class="btn-secondary">Reset</a>
+            {% endif %}
+        </div>
+    </form>
+    {% if filter_warnings %}
+    <div style="margin-top: 0.65rem;">
+        {% for warn in filter_warnings %}
+        <span class="badge badge-warn">{{ warn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block content %}
+<!-- 4 Catalog KPI Cards -->
+<section class="kpi-grid">
+    <div class="card">
+        <div class="kpi-label">Matching Catalog SKUs</div>
+        <div class="kpi-value">{{ kpis.total_skus }}</div>
+        <div class="kpi-sub">{{ kpis.active_skus }} active in catalog</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Categories Represented</div>
+        <div class="kpi-value">{{ kpis.category_count }}</div>
+        <div class="kpi-sub">Distinct product classifications</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Catalog Valid Revenue</div>
+        <div class="kpi-value text-success">${{ kpis.total_revenue }}</div>
+        <div class="kpi-sub">Historical valid order sales across matching SKUs</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Top Seller Leader</div>
+        <div class="kpi-value">
+            {% if top_by_revenue %}{{ top_by_revenue.0.sku }}{% else %}—{% endif %}
+        </div>
+        <div class="kpi-sub">
+            {% if top_by_revenue %}${{ top_by_revenue.0.revenue }} ({{ top_by_revenue.0.units_sold }} units){% else %}No catalog items{% endif %}
+        </div>
+    </div>
+</section>
+
+<!-- Charts Row -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Category Revenue vs. Gross Profit</span>
+            <span class="badge">Category Rollup</span>
+        </h2>
+        {% if charts.category_comparison.has_data %}
+        <div class="chart-box">
+            <canvas id="catalogCategoryChart" aria-label="Category Revenue vs Gross Profit"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No category performance records match the active filter criteria.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Top Products by Valid Revenue</span>
+            <span class="badge">SKU Leaders</span>
+        </h2>
+        {% if charts.top_products_revenue.has_data %}
+        <div class="chart-box">
+            <canvas id="catalogTopProductsChart" aria-label="Top Products by Valid Revenue"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No product sales match the active filter criteria.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Category Summary Table -->
+<section class="card" style="margin-bottom: 1.4rem;">
+    <h2>
+        <span>Category Comparison Summary</span>
+        <span class="badge">{{ category_summary|length }} Categor{{ category_summary|length|pluralize:"y,ies" }}</span>
+    </h2>
+    {% if category_summary %}
+    <table>
+        <thead>
+            <tr>
+                <th>Category</th>
+                <th>SKUs</th>
+                <th>Units Sold</th>
+                <th>Valid Revenue</th>
+                <th>Gross Profit</th>
+                <th>Realized Margin</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for cat in category_summary %}
+            <tr>
+                <td><strong>{{ cat.category_name }}</strong></td>
+                <td>{{ cat.sku_count }}</td>
+                <td>{{ cat.units_sold }}</td>
+                <td>${{ cat.revenue }}</td>
+                <td class="text-success">${{ cat.gross_profit }}</td>
+                <td>{{ cat.margin_pct }}%</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No categories match the active filter criteria.</p>
+    {% endif %}
+</section>
+
+<!-- Full SKU Catalog Matrix -->
+<section class="card">
+    <h2>
+        <span>SKU Catalog & Supplier Lead-Time Matrix</span>
+        <span class="badge">{{ catalog_rows|length }} SKU{{ catalog_rows|length|pluralize }}</span>
+    </h2>
+    {% if catalog_rows %}
+    <table>
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Product Name</th>
+                <th>Category</th>
+                <th>Supplier (Lead / SLA)</th>
+                <th>Cost / Price</th>
+                <th>On Hand</th>
+                <th>Units Sold</th>
+                <th>Valid Revenue</th>
+                <th>Gross Profit</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in catalog_rows %}
+            <tr>
+                <td><code>{{ item.sku }}</code></td>
+                <td><strong>{{ item.name }}</strong></td>
+                <td>{{ item.category_name }}</td>
+                <td>{{ item.supplier_name }} ({{ item.lead_time_days }}d • {{ item.reliability_score }}%)</td>
+                <td>${{ item.unit_cost }} / ${{ item.selling_price }}</td>
+                <td>{{ item.on_hand }}</td>
+                <td>{{ item.units_sold }}</td>
+                <td>${{ item.revenue }}</td>
+                <td class="text-success"><strong>${{ item.gross_profit }}</strong></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No products match the active filter selection.</p>
+    {% endif %}
+</section>
+
+{{ charts|json_script:"products-charts-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("products-charts-data");
+    if (!payloadEl || typeof Chart === "undefined") return;
+    const charts = JSON.parse(payloadEl.textContent);
+
+    const catCanvas = document.getElementById("catalogCategoryChart");
+    if (catCanvas && charts.category_comparison.has_data) {
+        new Chart(catCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.category_comparison.labels,
+                datasets: [
+                    {
+                        label: "Valid Revenue ($)",
+                        data: charts.category_comparison.revenue,
+                        backgroundColor: "rgba(56, 189, 248, 0.78)",
+                        borderRadius: 5
+                    },
+                    {
+                        label: "Gross Profit ($)",
+                        data: charts.category_comparison.gross_profit,
+                        backgroundColor: "rgba(34, 197, 94, 0.80)",
+                        borderRadius: 5
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", callback: (v) => "$" + v },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    }
+                }
+            }
+        });
+    }
+
+    const prodCanvas = document.getElementById("catalogTopProductsChart");
+    if (prodCanvas && charts.top_products_revenue.has_data) {
+        new Chart(prodCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.top_products_revenue.labels,
+                datasets: [{
+                    label: "Valid Revenue ($)",
+                    data: charts.top_products_revenue.revenue,
+                    backgroundColor: "rgba(168, 85, 247, 0.78)",
+                    borderColor: "#a855f7",
+                    borderWidth: 1,
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                indexAxis: "y",
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", callback: (v) => "$" + v },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    },
+                    y: { ticks: { color: "#94a3b8" }, grid: { display: false } }
+                }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

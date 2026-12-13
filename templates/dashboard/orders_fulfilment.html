@@ -1,0 +1,256 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Orders & Fulfilment — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Orders & Fulfilment Pipeline{% endblock %}
+{% block page_subtitle %}Order lifecycle distribution, warehouse backlog, delivery SLAs, and non-PII order ledger{% endblock %}
+
+{% block filter_bar %}
+<section class="filter-bar" aria-label="Orders Filters">
+    <form method="get" class="filter-grid">
+        <div class="filter-field">
+            <label for="id_date_from">Date From</label>
+            <input type="date" id="id_date_from" name="date_from" class="filter-control" value="{{ filters.date_from }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_date_to">Date To</label>
+            <input type="date" id="id_date_to" name="date_to" class="filter-control" value="{{ filters.date_to }}">
+        </div>
+        <div class="filter-field">
+            <label for="id_status">Order Status</label>
+            <select id="id_status" name="status" class="filter-control">
+                <option value="">All Statuses</option>
+                {% for code, label in status_choices %}
+                <option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_segment">Customer Segment</label>
+            <select id="id_segment" name="segment" class="filter-control">
+                <option value="">All Segments</option>
+                {% for code, label in segment_choices %}
+                <option value="{{ code }}" {% if filters.segment == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn-primary">Apply Filters</button>
+            {% if filters.has_active_filters %}
+            <a href="{% url 'core:orders_fulfilment' %}" class="btn-secondary">Reset</a>
+            {% endif %}
+        </div>
+    </form>
+    {% if filter_warnings %}
+    <div style="margin-top: 0.65rem;">
+        {% for warn in filter_warnings %}
+        <span class="badge badge-warn">{{ warn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block content %}
+<!-- 4 Fulfilment KPI Cards -->
+<section class="kpi-grid">
+    <div class="card">
+        <div class="kpi-label">Total Filtered Orders</div>
+        <div class="kpi-value">{{ kpis.total_orders }}</div>
+        <div class="kpi-sub">All lifecycle statuses matching filters</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Open Fulfilment Backlog</div>
+        <div class="kpi-value {% if kpis.backlog_count > 0 %}text-warn{% else %}text-success{% endif %}">
+            {{ kpis.backlog_count }}
+        </div>
+        <div class="kpi-sub">Pending + Processing orders awaiting dispatch</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Delivered & In Transit</div>
+        <div class="kpi-value text-success">{{ kpis.delivered_count }}</div>
+        <div class="kpi-sub">{{ kpis.in_transit_count }} currently shipped in transit</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Average Delivery SLA</div>
+        <div class="kpi-value">{{ kpis.avg_delivery_hours }} hrs</div>
+        <div class="kpi-sub">Mean time from ordered_at to delivered_at</div>
+    </div>
+</section>
+
+<!-- Charts Row -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Order Status Pipeline</span>
+            <span class="badge">Stage Share</span>
+        </h2>
+        {% if charts.status_pipeline.has_data %}
+        <div class="chart-box">
+            <canvas id="orderStatusDonutChart" aria-label="Order Status Pipeline"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No orders match the active filter criteria.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Daily Order Volume Trend</span>
+            <span class="badge">Order Velocity</span>
+        </h2>
+        {% if charts.volume_trend.has_data %}
+        <div class="chart-box">
+            <canvas id="orderVolumeBarChart" aria-label="Daily Order Volume Trend"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No order volume history available for the active filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Status Breakdown Table -->
+<section class="card" style="margin-bottom: 1.4rem;">
+    <h2>
+        <span>Fulfilment Stage Breakdown</span>
+        <span class="badge">{{ status_breakdown|length }} Stage{{ status_breakdown|length|pluralize }}</span>
+    </h2>
+    {% if status_breakdown %}
+    <table>
+        <thead>
+            <tr>
+                <th>Status</th>
+                <th>Order Count</th>
+                <th>Pipeline Share</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in status_breakdown %}
+            <tr>
+                <td><strong>{{ row.status_label }}</strong></td>
+                <td>{{ row.order_count }}</td>
+                <td>{{ row.share_pct }}%</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No order stages recorded for the selected filters.</p>
+    {% endif %}
+</section>
+
+<!-- Non-PII Order Ledger -->
+<section class="card">
+    <h2>
+        <span>Order Fulfilment Ledger (Non-PII)</span>
+        <span class="badge">Showing up to 25 most recent</span>
+    </h2>
+    {% if order_ledger %}
+    <table>
+        <thead>
+            <tr>
+                <th>Order Ref</th>
+                <th>Ordered At</th>
+                <th>Cohort / Region</th>
+                <th>Status</th>
+                <th>Units</th>
+                <th>Order Value</th>
+                <th>Delivery SLA</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for ord in order_ledger %}
+            <tr>
+                <td><code>{{ ord.order_number }}</code></td>
+                <td>{{ ord.ordered_at|date:"M d, Y H:i" }}</td>
+                <td><code>{{ ord.customer_code }}</code> • {{ ord.segment }} ({{ ord.region }})</td>
+                <td>
+                    <span class="badge {% if ord.status == 'RETURNED' or ord.status == 'CANCELLED' %}badge-warn{% elif ord.status == 'DELIVERED' %}badge-success{% endif %}">
+                        {{ ord.status_label }}
+                    </span>
+                </td>
+                <td>{{ ord.item_units }}</td>
+                <td><strong>${{ ord.order_value }}</strong></td>
+                <td>{% if ord.sla_hours is not None %}{{ ord.sla_hours }} hrs{% else %}—{% endif %}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No orders match the selected filter criteria.</p>
+    {% endif %}
+</section>
+
+{{ charts|json_script:"orders-charts-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("orders-charts-data");
+    if (!payloadEl || typeof Chart === "undefined") return;
+    const charts = JSON.parse(payloadEl.textContent);
+
+    const palette = ["#22c55e", "#38bdf8", "#a855f7", "#f59e0b", "#f43f5e", "#64748b"];
+
+    const statusCanvas = document.getElementById("orderStatusDonutChart");
+    if (statusCanvas && charts.status_pipeline.has_data) {
+        new Chart(statusCanvas, {
+            type: "doughnut",
+            data: {
+                labels: charts.status_pipeline.labels,
+                datasets: [{
+                    data: charts.status_pipeline.counts,
+                    backgroundColor: palette,
+                    borderColor: "#0f172a",
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: "right", labels: { color: "#f1f5f9" } }
+                }
+            }
+        });
+    }
+
+    const volCanvas = document.getElementById("orderVolumeBarChart");
+    if (volCanvas && charts.volume_trend.has_data) {
+        new Chart(volCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.volume_trend.labels,
+                datasets: [
+                    {
+                        label: "Total Orders",
+                        data: charts.volume_trend.total_orders,
+                        backgroundColor: "rgba(56, 189, 248, 0.78)",
+                        borderRadius: 5
+                    },
+                    {
+                        label: "Delivered Orders",
+                        data: charts.volume_trend.delivered_orders,
+                        backgroundColor: "rgba(34, 197, 94, 0.80)",
+                        borderRadius: 5
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", precision: 0 },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    }
+                }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

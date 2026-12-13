@@ -39,9 +39,9 @@ class Milestone1NavigationAndLayoutTests(TestCase):
         ("core:system_overview", "/", "Overview", "dashboard/overview.html"),
         ("core:sales_revenue", "/sales/", "Sales & Revenue", "dashboard/sales_revenue.html"),
         ("core:profitability", "/profitability/", "Profitability", "dashboard/profitability.html"),
-        ("core:orders_fulfilment", "/orders/", "Orders & Fulfilment", "dashboard/_milestone_placeholder.html"),
-        ("core:products_categories", "/products/", "Products & Categories", "dashboard/_milestone_placeholder.html"),
-        ("core:inventory_intelligence", "/inventory/", "Inventory Intelligence", "dashboard/_milestone_placeholder.html"),
+        ("core:orders_fulfilment", "/orders/", "Orders & Fulfilment", "dashboard/orders_fulfilment.html"),
+        ("core:products_categories", "/products/", "Products & Categories", "dashboard/products_categories.html"),
+        ("core:inventory_intelligence", "/inventory/", "Inventory Intelligence", "dashboard/inventory_intelligence.html"),
         ("core:customers_segments", "/customers/", "Customers & Segments", "dashboard/_milestone_placeholder.html"),
         ("core:returns_analysis", "/returns/", "Returns Analysis", "dashboard/_milestone_placeholder.html"),
         ("core:ai_analyst", "/analyst/", "AI Operations Analyst", "dashboard/_milestone_placeholder.html"),
@@ -120,7 +120,6 @@ class Milestone3SalesAndProfitabilityViewTests(TestCase):
         self.assertTrue(charts["trend"]["has_data"])
         self.assertEqual(charts["category"]["revenue"], [1219.83, 559.98, 444.95])
 
-        # Filter by category=peripherals -> revenue drops from $2224.76 to $1219.83
         filtered = self.client.get(reverse("core:sales_revenue"), {"category": "peripherals"})
         self.assertEqual(filtered.status_code, 200)
         self.assertContains(filtered, "$1219.83")
@@ -146,10 +145,57 @@ class Milestone3SalesAndProfitabilityViewTests(TestCase):
         self.assertTrue(charts["rev_cogs_profit"]["has_data"])
         self.assertEqual(charts["rev_cogs_profit"]["gross_profit"], [715.83, 249.98, 255.95])
 
-        # Invalid date format should safely warn without crashing
         bad_date = self.client.get(reverse("core:profitability"), {"date_from": "not-a-date"})
         self.assertEqual(bad_date.status_code, 200)
         self.assertContains(bad_date, escape("Invalid 'Date From' ignored"))
+
+
+class Milestone4OperationalViewsTests(TestCase):
+    """Verifies Orders & Fulfilment, Products & Categories, and Inventory Intelligence views."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("seed_demo_data")
+
+    def test_orders_fulfilment_page_renders_non_pii_ledger_and_json_charts(self):
+        response = self.client.get(reverse("core:orders_fulfilment"))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode("utf-8")
+
+        self.assertContains(response, "27.0 hrs")
+        match = re.search(
+            r'<script id="orders-charts-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        charts = json.loads(match.group(1))
+        self.assertTrue(charts["status_pipeline"]["has_data"])
+
+        for customer in Customer.objects.all():
+            self.assertNotIn(customer.full_name, html)
+            self.assertNotIn(customer.email, html)
+
+    def test_products_categories_and_inventory_intelligence_pages(self):
+        prod_resp = self.client.get(reverse("core:products_categories"), {"q": "SKU-MON-301"})
+        self.assertEqual(prod_resp.status_code, 200)
+        self.assertContains(prod_resp, "SKU-MON-301")
+        self.assertContains(prod_resp, "$559.98")
+
+        inv_resp = self.client.get(reverse("core:inventory_intelligence"), {"stock_status": "LOW"})
+        self.assertEqual(inv_resp.status_code, 200)
+        html = inv_resp.content.decode("utf-8")
+        self.assertContains(inv_resp, "SKU-MON-301")
+        self.assertContains(inv_resp, "Reorder Alert")
+
+        match = re.search(
+            r'<script id="inventory-charts-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        charts = json.loads(match.group(1))
+        self.assertTrue(charts["stock_vs_rop"]["has_data"])
 
 
 class OperationsDashboardViewTests(TestCase):
@@ -277,4 +323,3 @@ class OperationsDashboardViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "get_low_stock_products")
         self.assertContains(response, "Low-Stock Reorder Alerts")
-

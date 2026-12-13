@@ -1,0 +1,305 @@
+﻿{% extends "base.html" %}
+
+{% block title %}Inventory Intelligence — E-Commerce Operations Intelligence{% endblock %}
+{% block page_title %}Inventory Intelligence & Replenishment{% endblock %}
+{% block page_subtitle %}Stock on hand vs. reorder thresholds, safety buffers, valuation, and StockMovement audit ledger{% endblock %}
+
+{% block filter_bar %}
+<section class="filter-bar" aria-label="Inventory Filters">
+    <form method="get" class="filter-grid">
+        <div class="filter-field">
+            <label for="id_category">Category</label>
+            <select id="id_category" name="category" class="filter-control">
+                <option value="">All Categories</option>
+                {% for cat in categories %}
+                <option value="{{ cat.slug }}" {% if filters.category == cat.slug %}selected{% endif %}>{{ cat.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_stock_status">Stock Health</label>
+            <select id="id_stock_status" name="stock_status" class="filter-control">
+                <option value="">All Stock Levels</option>
+                <option value="LOW" {% if filters.stock_status == "LOW" %}selected{% endif %}>At or Below Reorder Point</option>
+                <option value="OUT" {% if filters.stock_status == "OUT" %}selected{% endif %}>Out of Stock (0 Units)</option>
+                <option value="HEALTHY" {% if filters.stock_status == "HEALTHY" %}selected{% endif %}>Healthy Above Reorder Point</option>
+            </select>
+        </div>
+        <div class="filter-field">
+            <label for="id_q">Search SKU or Product</label>
+            <input type="text" id="id_q" name="q" class="filter-control" placeholder="e.g. SKU-MON or Headset" value="{{ filters.q }}">
+        </div>
+        <div class="filter-actions">
+            <button type="submit" class="btn-primary">Apply Filters</button>
+            {% if filters.has_active_filters %}
+            <a href="{% url 'core:inventory_intelligence' %}" class="btn-secondary">Reset</a>
+            {% endif %}
+        </div>
+    </form>
+    {% if filter_warnings %}
+    <div style="margin-top: 0.65rem;">
+        {% for warn in filter_warnings %}
+        <span class="badge badge-warn">{{ warn }}</span>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block content %}
+<!-- 4 Inventory KPI Cards -->
+<section class="kpi-grid">
+    <div class="card">
+        <div class="kpi-label">Active SKUs Tracked</div>
+        <div class="kpi-value">{{ kpis.tracked_skus }}</div>
+        <div class="kpi-sub">{{ kpis.total_units_on_hand }} total physical units on hand</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Inventory Valuation (Cost)</div>
+        <div class="kpi-value">${{ kpis.total_stock_value }}</div>
+        <div class="kpi-sub">Units on hand × unit procurement cost</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Low-Stock Reorder Alerts</div>
+        <div class="kpi-value {% if kpis.low_stock_count > 0 %}text-warn{% else %}text-success{% endif %}">
+            {{ kpis.low_stock_count }}
+        </div>
+        <div class="kpi-sub">Quantity on hand ≤ reorder point</div>
+    </div>
+    <div class="card">
+        <div class="kpi-label">Out of Stock SKUs</div>
+        <div class="kpi-value {% if kpis.out_of_stock_count > 0 %}text-danger{% else %}text-success{% endif %}">
+            {{ kpis.out_of_stock_count }}
+        </div>
+        <div class="kpi-sub">Zero physical units available</div>
+    </div>
+</section>
+
+<!-- Charts Row -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>Stock on Hand vs. Reorder Point</span>
+            <span class="badge">Threshold Governance</span>
+        </h2>
+        {% if charts.stock_vs_rop.has_data %}
+        <div class="chart-box">
+            <canvas id="inventoryStockVsRopChart" aria-label="Stock on Hand versus Reorder Point"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No inventory records match the active filter criteria.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Units on Hand by Category</span>
+            <span class="badge">Warehouse Mix</span>
+        </h2>
+        {% if charts.category_stock.has_data %}
+        <div class="chart-box">
+            <canvas id="inventoryCategoryDonutChart" aria-label="Units on Hand by Category"></canvas>
+        </div>
+        {% else %}
+        <p class="empty-note">No category stock distribution available for the active filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+<!-- Searchable SKU Stock Table -->
+<section class="card" style="margin-bottom: 1.4rem;">
+    <h2>
+        <span>SKU Inventory & Replenishment Table</span>
+        <span class="badge">{{ inventory_rows|length }} SKU{{ inventory_rows|length|pluralize }}</span>
+    </h2>
+    {% if inventory_rows %}
+    <table>
+        <thead>
+            <tr>
+                <th>SKU</th>
+                <th>Product</th>
+                <th>Category</th>
+                <th>On Hand</th>
+                <th>Reorder Point</th>
+                <th>Safety Stock</th>
+                <th>ROP Deficit</th>
+                <th>Stock Value</th>
+                <th>Status</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in inventory_rows %}
+            <tr>
+                <td><code>{{ row.sku }}</code></td>
+                <td><strong>{{ row.product_name }}</strong></td>
+                <td>{{ row.category_name }}</td>
+                <td class="{% if row.status_code == 'OUT' %}text-danger{% elif row.status_code == 'LOW' %}text-warn{% endif %}">
+                    <strong>{{ row.quantity_on_hand }}</strong>
+                </td>
+                <td>{{ row.reorder_point }}</td>
+                <td>{{ row.safety_stock }}</td>
+                <td>{% if row.deficit > 0 %}-{{ row.deficit }}{% else %}0{% endif %}</td>
+                <td>${{ row.stock_value }}</td>
+                <td>
+                    {% if row.status_code == 'HEALTHY' %}
+                    <span class="badge badge-success">{{ row.status_label }}</span>
+                    {% else %}
+                    <span class="badge badge-warn">{{ row.status_label }}</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No inventory records match the active filter criteria.</p>
+    {% endif %}
+</section>
+
+<!-- StockMovement Audit Summary & Recent Ledger -->
+<section class="two-col-grid">
+    <div class="card">
+        <h2>
+            <span>StockMovement Audit Summary</span>
+            <span class="badge">Ledger Rollup</span>
+        </h2>
+        {% if movement_summary %}
+        <table>
+            <thead>
+                <tr>
+                    <th>Movement Type</th>
+                    <th>Events</th>
+                    <th>Net Unit Delta</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for mv in movement_summary %}
+                <tr>
+                    <td><strong>{{ mv.movement_label }}</strong></td>
+                    <td>{{ mv.event_count }}</td>
+                    <td class="{% if mv.net_units > 0 %}text-success{% elif mv.net_units < 0 %}text-warn{% endif %}">
+                        {% if mv.net_units > 0 %}+{% endif %}{{ mv.net_units }}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No stock movements recorded yet.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <h2>
+            <span>Recent StockMovements</span>
+            <span class="badge">Immutable Audit Trail</span>
+        </h2>
+        {% if recent_movements %}
+        <table>
+            <thead>
+                <tr>
+                    <th>SKU</th>
+                    <th>Type</th>
+                    <th>Delta</th>
+                    <th>Reference</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for mv in recent_movements %}
+                <tr>
+                    <td><code>{{ mv.sku }}</code></td>
+                    <td>{{ mv.movement_label }}</td>
+                    <td class="{% if mv.quantity_delta > 0 %}text-success{% else %}text-warn{% endif %}">
+                        <strong>{% if mv.quantity_delta > 0 %}+{% endif %}{{ mv.quantity_delta }}</strong>
+                    </td>
+                    <td><code>{{ mv.reference_code }}</code></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty-note">No recent stock movement entries match the active filters.</p>
+        {% endif %}
+    </div>
+</section>
+
+{{ charts|json_script:"inventory-charts-data" }}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const payloadEl = document.getElementById("inventory-charts-data");
+    if (!payloadEl || typeof Chart === "undefined") return;
+    const charts = JSON.parse(payloadEl.textContent);
+
+    const palette = ["#38bdf8", "#22c55e", "#a855f7", "#f59e0b", "#f43f5e"];
+
+    const stockCanvas = document.getElementById("inventoryStockVsRopChart");
+    if (stockCanvas && charts.stock_vs_rop.has_data) {
+        new Chart(stockCanvas, {
+            type: "bar",
+            data: {
+                labels: charts.stock_vs_rop.labels,
+                datasets: [
+                    {
+                        label: "On Hand",
+                        data: charts.stock_vs_rop.on_hand,
+                        backgroundColor: "rgba(56, 189, 248, 0.80)",
+                        borderRadius: 5
+                    },
+                    {
+                        label: "Reorder Point",
+                        data: charts.stock_vs_rop.reorder_point,
+                        backgroundColor: "rgba(245, 158, 11, 0.78)",
+                        borderRadius: 5
+                    },
+                    {
+                        label: "Safety Stock",
+                        data: charts.stock_vs_rop.safety_stock,
+                        backgroundColor: "rgba(168, 85, 247, 0.72)",
+                        borderRadius: 5
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { labels: { color: "#f1f5f9" } } },
+                scales: {
+                    x: { ticks: { color: "#94a3b8" }, grid: { color: "rgba(148, 163, 184, 0.08)" } },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: "#94a3b8", precision: 0 },
+                        grid: { color: "rgba(148, 163, 184, 0.1)" }
+                    }
+                }
+            }
+        });
+    }
+
+    const catDonutCanvas = document.getElementById("inventoryCategoryDonutChart");
+    if (catDonutCanvas && charts.category_stock.has_data) {
+        new Chart(catDonutCanvas, {
+            type: "doughnut",
+            data: {
+                labels: charts.category_stock.labels,
+                datasets: [{
+                    data: charts.category_stock.units,
+                    backgroundColor: palette,
+                    borderColor: "#0f172a",
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { position: "right", labels: { color: "#f1f5f9" } }
+                }
+            }
+        });
+    }
+});
+</script>
+{% endblock %}

@@ -1,7 +1,8 @@
 ﻿"""
 Operations Intelligence & Analytics Engine (Stage 3 & Stage 5).
 Aggregates financial KPIs, category performance, fulfillment SLAs, inventory risk alerts,
-recent order summaries, Overview payloads, and filtered Sales & Profitability analytics.
+recent order summaries, Overview payloads, and filtered Sales, Profitability, Orders,
+Products/Categories, and Inventory Intelligence analytics.
 """
 
 from datetime import date, datetime, time
@@ -10,7 +11,8 @@ from django.db.models import Avg, Count, DecimalField, DurationField, Expression
 from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 
-from apps.catalog.models import Category, Product
+from apps.catalog.models import Category, Product, Supplier
+from apps.inventory.models import InventoryRecord, StockMovement
 from apps.inventory.services import get_low_stock_items
 from apps.orders.models import Customer, Order, OrderItem
 
@@ -341,7 +343,6 @@ def get_sales_analytics(filters: dict | None = None) -> dict:
         else Decimal("0.00")
     )
 
-    # 1. Revenue by date (historical ordered_at trend)
     date_rows = (
         valid_items.annotate(order_date=TruncDate("order__ordered_at"))
         .values("order_date")
@@ -364,7 +365,6 @@ def get_sales_analytics(filters: dict | None = None) -> dict:
                 }
             )
 
-    # 2. Revenue by category (with share %)
     cat_rows = (
         valid_items.values(
             category_name=F("product__category__name"),
@@ -396,7 +396,6 @@ def get_sales_analytics(filters: dict | None = None) -> dict:
             }
         )
 
-    # 3. Revenue by product (ranked)
     prod_rows = (
         valid_items.values(
             sku=F("product__sku"),
@@ -429,7 +428,6 @@ def get_sales_analytics(filters: dict | None = None) -> dict:
             }
         )
 
-    # 4. Sales by order status (includes valid vs excluded breakdown)
     status_label_map = dict(Order.Status.choices)
     status_rows = (
         all_items.values(status=F("order__status"))
@@ -519,7 +517,6 @@ def get_profitability_analytics(filters: dict | None = None) -> dict:
     gross_profit = _quantize_money(total_revenue - total_cogs)
     gross_margin_pct = _compute_margin_pct(total_revenue, gross_profit)
 
-    # 1. Profit by category
     cat_rows = (
         valid_items.values(
             category_name=F("product__category__name"),
@@ -556,7 +553,6 @@ def get_profitability_analytics(filters: dict | None = None) -> dict:
             }
         )
 
-    # 2. Profit by product (ordered by gross profit desc, flagging weak-margin high-revenue items)
     prod_rows = (
         valid_items.values(
             sku=F("product__sku"),
@@ -644,4 +640,488 @@ def get_profitability_analytics(filters: dict | None = None) -> dict:
         "profit_by_product": profit_ranked_products,
         "charts": charts,
         "has_data": totals["order_count"] > 0,
+    }
+
+
+def get_orders_fulfilment_analytics(filters: dict | None = None) -> dict:
+    """
+    Computes filtered Orders & Fulfilment pipeline analytics (Milestone 4).
+    Supports date_from, date_to, status, and customer segment filters.
+    Returns strictly non-PII customer identifiers (customer_code, segment, region).
+    """
+    filters = filters or {}
+    orders_qs = Order.objects.select_related("customer")
+
+    date_from = filters.get("date_from")
+    date_to = filters.get("date_to")
+    status_filter = filters.get("status")
+    segment_filter = filters.get("segment")
+
+    if isinstance(date_from, date):
+        orders_qs = orders_qs.filter(
+            ordered_at__gte=timezone.make_aware(datetime.combine(date_from, time.min))
+        )
+    if isinstance(date_to, date):
+        orders_qs = orders_qs.filter(
+            ordered_at__lte=timezone.make_aware(datetime.combine(date_to, time.max))
+        )
+    if status_filter:
+        orders_qs = orders_qs.filter(status=status_filter)
+    if segment_filter:
+        orders_qs = orders_qs.filter(customer__segment=segment_filter)
+
+    total_orders = orders_qs.count()
+    backlog_count = orders_qs.filter(
+        status__in=(Order.Status.PENDING, Order.Status.PROCESSING)
+    ).count()
+    in_transit_count = orders_qs.filter(status=Order.Status.SHIPPED).count()
+    delivered_qs = orders_qs.filter(status=Order.Status.DELIVERED)
+    delivered_count = delivered_qs.count()
+
+    delivered_with_ts = delivered_qs.filter(delivered_at__isnull=False).annotate(
+        delivery_duration=ExpressionWrapper(
+            F("delivered_at") - F("ordered_at"),
+            output_field=DurationField(),
+        )
+    )
+    avg_duration = delivered_with_ts.aggregate(avg_time=Avg("delivery_duration"))["avg_time"]
+    avg_delivery_hours = round(avg_duration.total_seconds() / 3600, 1) if avg_duration else 0.0
+
+    # Status pipeline breakdown
+    status_label_map = dict(Order.Status.choices)
+    status_rows = (
+        orders_qs.values("status")
+        .annotate(order_count=Count("id"))
+        .order_by("-order_count", "status")
+    )
+    status_breakdown = []
+    for row in status_rows:
+        st = row["status"]
+        cnt = row["order_count"]
+        share_pct = (
+            ((Decimal(cnt) / Decimal(total_orders)) * Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if total_orders > 0
+            else Decimal("0.00")
+        )
+        status_breakdown.append(
+            {
+                "status": st,
+                "status_label": status_label_map.get(st, st),
+                "order_count": cnt,
+                "share_pct": share_pct,
+            }
+        )
+
+    # Daily order volume trend
+    volume_rows = (
+        orders_qs.annotate(order_date=TruncDate("ordered_at"))
+        .values("order_date")
+        .annotate(
+            total_orders=Count("id"),
+            delivered_orders=Count("id", filter=Q(status=Order.Status.DELIVERED)),
+        )
+        .order_by("order_date")
+    )
+    daily_volume = []
+    for row in volume_rows:
+        if row["order_date"] is not None:
+            daily_volume.append(
+                {
+                    "date": row["order_date"].isoformat(),
+                    "total_orders": row["total_orders"],
+                    "delivered_orders": row["delivered_orders"],
+                }
+            )
+
+    # Single-pass annotated non-PII order ledger (limit 25, zero N+1 queries)
+    line_value_expr = ExpressionWrapper(
+        F("items__quantity") * F("items__unit_price_at_sale"),
+        output_field=DecimalField_high_precision(),
+    )
+    ledger_qs = (
+        orders_qs.annotate(
+            item_units=Coalesce(Sum("items__quantity"), 0),
+            order_value=Coalesce(Sum(line_value_expr), Decimal("0.00")),
+        )
+        .order_by("-ordered_at")[:25]
+    )
+
+    order_ledger = []
+    for order in ledger_qs:
+        sla_hours = None
+        if order.delivered_at and order.ordered_at:
+            sla_hours = round((order.delivered_at - order.ordered_at).total_seconds() / 3600, 1)
+        order_ledger.append(
+            {
+                "order_number": order.order_number,
+                "ordered_at": order.ordered_at,
+                "delivered_at": order.delivered_at,
+                "status": order.status,
+                "status_label": order.get_status_display(),
+                "customer_code": order.customer.customer_code,
+                "segment": order.customer.segment,
+                "segment_label": order.customer.get_segment_display(),
+                "region": order.customer.region,
+                "item_units": order.item_units,
+                "order_value": _quantize_money(order.order_value),
+                "sla_hours": sla_hours,
+            }
+        )
+
+    charts = {
+        "status_pipeline": {
+            "labels": [r["status_label"] for r in status_breakdown],
+            "counts": [r["order_count"] for r in status_breakdown],
+            "has_data": len(status_breakdown) > 0,
+        },
+        "volume_trend": {
+            "labels": [r["date"] for r in daily_volume],
+            "total_orders": [r["total_orders"] for r in daily_volume],
+            "delivered_orders": [r["delivered_orders"] for r in daily_volume],
+            "has_data": len(daily_volume) > 0,
+        },
+    }
+
+    return {
+        "kpis": {
+            "total_orders": total_orders,
+            "backlog_count": backlog_count,
+            "in_transit_count": in_transit_count,
+            "delivered_count": delivered_count,
+            "avg_delivery_hours": avg_delivery_hours,
+        },
+        "status_breakdown": status_breakdown,
+        "daily_volume": daily_volume,
+        "order_ledger": order_ledger,
+        "charts": charts,
+        "has_data": total_orders > 0,
+    }
+
+
+def get_products_categories_analytics(filters: dict | None = None) -> dict:
+    """
+    Computes SKU catalog, category performance, and supplier lead-time intelligence (Milestone 4).
+    Aggregates OrderItem rollups separately by product_id to prevent join multiplication.
+    """
+    filters = filters or {}
+    products_qs = Product.objects.select_related("category", "supplier", "inventory")
+
+    category_slug = filters.get("category")
+    supplier_id = filters.get("supplier")
+    search_query = filters.get("q", "").strip()
+
+    if category_slug:
+        products_qs = products_qs.filter(category__slug=category_slug)
+    if supplier_id:
+        products_qs = products_qs.filter(supplier_id=supplier_id)
+    if search_query:
+        products_qs = products_qs.filter(
+            Q(sku__icontains=search_query) | Q(name__icontains=search_query)
+        )
+
+    products = list(products_qs.order_by("sku"))
+    product_ids = [p.id for p in products]
+
+    line_rev_expr = ExpressionWrapper(
+        F("quantity") * F("unit_price_at_sale"),
+        output_field=DecimalField_high_precision(),
+    )
+    line_cost_expr = ExpressionWrapper(
+        F("quantity") * F("unit_cost_at_sale"),
+        output_field=DecimalField_high_precision(),
+    )
+
+    sales_by_product_id = {}
+    if product_ids:
+        sales_rows = (
+            OrderItem.objects.filter(
+                product_id__in=product_ids,
+                order__status__in=VALID_ORDER_STATUSES,
+            )
+            .values("product_id")
+            .annotate(
+                units_sold=Coalesce(Sum("quantity"), 0),
+                revenue=Coalesce(Sum(line_rev_expr), Decimal("0.00")),
+                cogs=Coalesce(Sum(line_cost_expr), Decimal("0.00")),
+                order_count=Count("order_id", distinct=True),
+            )
+        )
+        for row in sales_rows:
+            sales_by_product_id[row["product_id"]] = row
+
+    catalog_rows = []
+    category_accumulator: dict[str, dict] = {}
+    active_sku_count = 0
+    total_catalog_revenue = Decimal("0.00")
+
+    for prod in products:
+        if prod.is_active:
+            active_sku_count += 1
+        sales = sales_by_product_id.get(prod.id, {})
+        units_sold = sales.get("units_sold", 0)
+        revenue = _quantize_money(sales.get("revenue", Decimal("0.00")))
+        cogs = _quantize_money(sales.get("cogs", Decimal("0.00")))
+        gross_profit = _quantize_money(revenue - cogs)
+        margin_pct = _compute_margin_pct(revenue, gross_profit)
+        total_catalog_revenue += revenue
+
+        list_margin_pct = _compute_margin_pct(
+            prod.selling_price, prod.selling_price - prod.unit_cost
+        )
+        on_hand = prod.inventory.quantity_on_hand if hasattr(prod, "inventory") else 0
+
+        catalog_rows.append(
+            {
+                "sku": prod.sku,
+                "name": prod.name,
+                "category_name": prod.category.name,
+                "category_slug": prod.category.slug,
+                "supplier_name": prod.supplier.name,
+                "lead_time_days": prod.supplier.lead_time_days,
+                "reliability_score": prod.supplier.reliability_score,
+                "unit_cost": prod.unit_cost,
+                "selling_price": prod.selling_price,
+                "list_margin_pct": list_margin_pct,
+                "is_active": prod.is_active,
+                "on_hand": on_hand,
+                "units_sold": units_sold,
+                "revenue": revenue,
+                "gross_profit": gross_profit,
+                "realized_margin_pct": margin_pct,
+            }
+        )
+
+        cat_key = prod.category.slug
+        if cat_key not in category_accumulator:
+            category_accumulator[cat_key] = {
+                "category_name": prod.category.name,
+                "category_slug": cat_key,
+                "sku_count": 0,
+                "units_sold": 0,
+                "revenue": Decimal("0.00"),
+                "gross_profit": Decimal("0.00"),
+            }
+        category_accumulator[cat_key]["sku_count"] += 1
+        category_accumulator[cat_key]["units_sold"] += units_sold
+        category_accumulator[cat_key]["revenue"] += revenue
+        category_accumulator[cat_key]["gross_profit"] += gross_profit
+
+    category_summary = sorted(
+        category_accumulator.values(),
+        key=lambda r: (r["revenue"], r["category_name"]),
+        reverse=True,
+    )
+    for cat_row in category_summary:
+        cat_row["revenue"] = _quantize_money(cat_row["revenue"])
+        cat_row["gross_profit"] = _quantize_money(cat_row["gross_profit"])
+        cat_row["margin_pct"] = _compute_margin_pct(cat_row["revenue"], cat_row["gross_profit"])
+
+    top_by_revenue = sorted(
+        catalog_rows, key=lambda r: (r["revenue"], r["units_sold"], r["sku"]), reverse=True
+    )[:6]
+    top_by_units = sorted(
+        catalog_rows, key=lambda r: (r["units_sold"], r["revenue"], r["sku"]), reverse=True
+    )[:6]
+
+    charts = {
+        "category_comparison": {
+            "labels": [r["category_name"] for r in category_summary],
+            "revenue": [float(r["revenue"]) for r in category_summary],
+            "gross_profit": [float(r["gross_profit"]) for r in category_summary],
+            "has_data": len(category_summary) > 0,
+        },
+        "top_products_revenue": {
+            "labels": [f"{r['sku']} — {r['name']}" for r in top_by_revenue],
+            "revenue": [float(r["revenue"]) for r in top_by_revenue],
+            "units": [r["units_sold"] for r in top_by_revenue],
+            "has_data": len(top_by_revenue) > 0,
+        },
+    }
+
+    return {
+        "kpis": {
+            "total_skus": len(catalog_rows),
+            "active_skus": active_sku_count,
+            "category_count": len(category_summary),
+            "total_revenue": _quantize_money(total_catalog_revenue),
+        },
+        "category_summary": category_summary,
+        "catalog_rows": catalog_rows,
+        "top_by_revenue": top_by_revenue,
+        "top_by_units": top_by_units,
+        "charts": charts,
+        "has_data": len(catalog_rows) > 0,
+    }
+
+
+def get_inventory_intelligence_analytics(filters: dict | None = None) -> dict:
+    """
+    Computes warehouse stock health, reorder deficits, inventory valuation,
+    category stock distribution, and StockMovement audit history (Milestone 4).
+    """
+    filters = filters or {}
+    records_qs = InventoryRecord.objects.select_related(
+        "product", "product__category", "product__supplier"
+    ).filter(product__is_active=True)
+
+    category_slug = filters.get("category")
+    stock_status = filters.get("stock_status")
+    search_query = filters.get("q", "").strip()
+
+    if category_slug:
+        records_qs = records_qs.filter(product__category__slug=category_slug)
+    if search_query:
+        records_qs = records_qs.filter(
+            Q(product__sku__icontains=search_query) | Q(product__name__icontains=search_query)
+        )
+    if stock_status == "OUT":
+        records_qs = records_qs.filter(quantity_on_hand=0)
+    elif stock_status == "LOW":
+        records_qs = records_qs.filter(quantity_on_hand__lte=F("reorder_point"))
+    elif stock_status == "HEALTHY":
+        records_qs = records_qs.filter(quantity_on_hand__gt=F("reorder_point"))
+
+    records = list(records_qs.order_by("quantity_on_hand", "product__sku"))
+
+    total_units_on_hand = 0
+    total_stock_value = Decimal("0.00")
+    low_stock_count = 0
+    out_of_stock_count = 0
+
+    category_stock_map: dict[str, dict] = {}
+    inventory_rows = []
+
+    for rec in records:
+        prod = rec.product
+        on_hand = rec.quantity_on_hand
+        rop = rec.reorder_point
+        safety = rec.safety_stock
+        is_out = on_hand == 0
+        is_low = on_hand <= rop
+        deficit = max(0, rop - on_hand)
+        stock_value = _quantize_money(Decimal(on_hand) * prod.unit_cost)
+
+        total_units_on_hand += on_hand
+        total_stock_value += stock_value
+        if is_out:
+            out_of_stock_count += 1
+        if is_low:
+            low_stock_count += 1
+
+        status_code = "OUT" if is_out else ("LOW" if is_low else "HEALTHY")
+        status_label = (
+            "Out of Stock" if is_out else ("Reorder Alert" if is_low else "Healthy Buffer")
+        )
+
+        inventory_rows.append(
+            {
+                "sku": prod.sku,
+                "product_name": prod.name,
+                "category_name": prod.category.name,
+                "supplier_name": prod.supplier.name,
+                "lead_time_days": prod.supplier.lead_time_days,
+                "quantity_on_hand": on_hand,
+                "reorder_point": rop,
+                "safety_stock": safety,
+                "deficit": deficit,
+                "stock_value": stock_value,
+                "status_code": status_code,
+                "status_label": status_label,
+                "last_restocked_at": rec.last_restocked_at,
+            }
+        )
+
+        cat_name = prod.category.name
+        if cat_name not in category_stock_map:
+            category_stock_map[cat_name] = {
+                "category_name": cat_name,
+                "sku_count": 0,
+                "units_on_hand": 0,
+                "stock_value": Decimal("0.00"),
+            }
+        category_stock_map[cat_name]["sku_count"] += 1
+        category_stock_map[cat_name]["units_on_hand"] += on_hand
+        category_stock_map[cat_name]["stock_value"] += stock_value
+
+    category_distribution = sorted(
+        category_stock_map.values(),
+        key=lambda r: (r["units_on_hand"], r["category_name"]),
+        reverse=True,
+    )
+    for item in category_distribution:
+        item["stock_value"] = _quantize_money(item["stock_value"])
+
+    # StockMovement audit breakdown (filtered by category/search if provided)
+    movements_qs = StockMovement.objects.select_related("product", "product__category")
+    if category_slug:
+        movements_qs = movements_qs.filter(product__category__slug=category_slug)
+    if search_query:
+        movements_qs = movements_qs.filter(
+            Q(product__sku__icontains=search_query) | Q(product__name__icontains=search_query)
+        )
+
+    movement_label_map = dict(StockMovement.MovementType.choices)
+    movement_rows = (
+        movements_qs.values("movement_type")
+        .annotate(
+            event_count=Count("id"),
+            net_units=Coalesce(Sum("quantity_delta"), 0),
+        )
+        .order_by("-event_count", "movement_type")
+    )
+    movement_summary = [
+        {
+            "movement_type": row["movement_type"],
+            "movement_label": movement_label_map.get(row["movement_type"], row["movement_type"]),
+            "event_count": row["event_count"],
+            "net_units": row["net_units"],
+        }
+        for row in movement_rows
+    ]
+
+    recent_movements = [
+        {
+            "sku": mv.product.sku,
+            "product_name": mv.product.name,
+            "movement_type": mv.movement_type,
+            "movement_label": mv.get_movement_type_display(),
+            "quantity_delta": mv.quantity_delta,
+            "reference_code": mv.reference_code or "—",
+            "notes": mv.notes,
+            "recorded_at": mv.recorded_at,
+        }
+        for mv in movements_qs.order_by("-recorded_at")[:12]
+    ]
+
+    charts = {
+        "stock_vs_rop": {
+            "labels": [r["sku"] for r in inventory_rows],
+            "on_hand": [r["quantity_on_hand"] for r in inventory_rows],
+            "reorder_point": [r["reorder_point"] for r in inventory_rows],
+            "safety_stock": [r["safety_stock"] for r in inventory_rows],
+            "has_data": len(inventory_rows) > 0,
+        },
+        "category_stock": {
+            "labels": [r["category_name"] for r in category_distribution],
+            "units": [r["units_on_hand"] for r in category_distribution],
+            "has_data": len(category_distribution) > 0,
+        },
+    }
+
+    return {
+        "kpis": {
+            "tracked_skus": len(inventory_rows),
+            "total_units_on_hand": total_units_on_hand,
+            "total_stock_value": _quantize_money(total_stock_value),
+            "low_stock_count": low_stock_count,
+            "out_of_stock_count": out_of_stock_count,
+        },
+        "inventory_rows": inventory_rows,
+        "category_distribution": category_distribution,
+        "movement_summary": movement_summary,
+        "recent_movements": recent_movements,
+        "charts": charts,
+        "has_data": len(inventory_rows) > 0,
     }

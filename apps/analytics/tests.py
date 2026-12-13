@@ -6,7 +6,10 @@ from django.test import TestCase
 from django.utils import timezone
 
 from apps.analytics.services import (
+    get_inventory_intelligence_analytics,
     get_operations_snapshot,
+    get_orders_fulfilment_analytics,
+    get_products_categories_analytics,
     get_profitability_analytics,
     get_sales_analytics,
 )
@@ -85,7 +88,6 @@ class Milestone3SalesAndProfitabilityServiceTests(TestCase):
         self.cat_video = Category.objects.create(name="Video", slug="video")
         supplier = Supplier.objects.create(name="Apex Supply", lead_time_days=4)
 
-        # Product 1: High revenue, weak margin (cost $80 vs price $100 -> 20% margin)
         self.cam = Product.objects.create(
             sku="SKU-CAM-01",
             name="4K Webcam",
@@ -94,7 +96,6 @@ class Milestone3SalesAndProfitabilityServiceTests(TestCase):
             unit_cost=Decimal("80.00"),
             selling_price=Decimal("100.00"),
         )
-        # Product 2: Strong margin (cost $20 vs price $80 -> 75% margin)
         self.mic = Product.objects.create(
             sku="SKU-MIC-01",
             name="Condenser Mic",
@@ -114,20 +115,18 @@ class Milestone3SalesAndProfitabilityServiceTests(TestCase):
             segment=Customer.Segment.RETAIL,
         )
 
-        # Multi-item Order 1 on 2026-05-10 (tests no order_count inflation across 2 line items)
         self.day_1 = timezone.make_aware(timezone.datetime(2026, 5, 10, 12, 0))
         order_1 = create_order_with_items(
             order_number="ORD-M3-01",
             customer=self.customer,
             line_items=[
-                {"product": self.cam, "quantity": 3},  # Rev $300, COGS $240, Profit $60
-                {"product": self.mic, "quantity": 1},  # Rev $80,  COGS $20,  Profit $60
+                {"product": self.cam, "quantity": 3},
+                {"product": self.mic, "quantity": 1},
             ],
             ordered_at=self.day_1,
         )
         transition_order_status(order_1, Order.Status.DELIVERED)
 
-        # Order 2 on 2026-05-15 with historical price/cost snapshot override
         self.day_2 = timezone.make_aware(timezone.datetime(2026, 5, 15, 14, 0))
         order_2 = Order.objects.create(
             order_number="ORD-M3-02",
@@ -135,16 +134,14 @@ class Milestone3SalesAndProfitabilityServiceTests(TestCase):
             status=Order.Status.SHIPPED,
             ordered_at=self.day_2,
         )
-        # Historical snapshot: sold at promo $70 instead of current $80, cost $15 instead of $20
         OrderItem.objects.create(
             order=order_2,
             product=self.mic,
             quantity=2,
-            unit_price_at_sale=Decimal("70.00"),  # Rev $140
-            unit_cost_at_sale=Decimal("15.00"),   # COGS $30 -> Profit $110
+            unit_price_at_sale=Decimal("70.00"),
+            unit_cost_at_sale=Decimal("15.00"),
         )
 
-        # Returned order should NOT inflate valid revenue or gross profit
         order_ret = Order.objects.create(
             order_number="ORD-M3-RET",
             customer=self.customer,
@@ -161,20 +158,17 @@ class Milestone3SalesAndProfitabilityServiceTests(TestCase):
 
     def test_sales_and_profitability_use_historical_snapshots_without_duplication(self):
         sales = get_sales_analytics()
-        # Valid orders: ORD-M3-01 (2 line items) + ORD-M3-02 (1 line item) = 2 distinct orders (NOT 3!)
         self.assertEqual(sales["kpis"]["order_count"], 2)
         self.assertEqual(sales["kpis"]["units_sold"], 6)
         self.assertEqual(sales["kpis"]["total_revenue"], Decimal("520.00"))
         self.assertEqual(sales["kpis"]["avg_order_value"], Decimal("260.00"))
 
         prof = get_profitability_analytics()
-        # Total COGS = $240 + $20 + $30 = $290.00; Gross Profit = $520 - $290 = $230.00
         self.assertEqual(prof["kpis"]["total_revenue"], Decimal("520.00"))
         self.assertEqual(prof["kpis"]["total_cogs"], Decimal("290.00"))
         self.assertEqual(prof["kpis"]["gross_profit"], Decimal("230.00"))
         self.assertEqual(prof["kpis"]["gross_margin_pct"], Decimal("44.23"))
 
-        # Identify high-revenue / weak-margin product (SKU-CAM-01: 20.00% < 44.23% benchmark)
         by_sku = {r["sku"]: r for r in prof["profit_by_product"]}
         self.assertTrue(by_sku["SKU-CAM-01"]["below_portfolio_margin"])
         self.assertEqual(by_sku["SKU-CAM-01"]["margin_pct"], Decimal("20.00"))
@@ -182,7 +176,6 @@ class Milestone3SalesAndProfitabilityServiceTests(TestCase):
         self.assertEqual(by_sku["SKU-MIC-01"]["margin_pct"], Decimal("77.27"))
 
     def test_combined_date_category_and_product_filters(self):
-        # Filter to Audio category from 2026-05-12 onward -> only ORD-M3-02 (2x SKU-MIC-01 @ $70/$15)
         filters = {
             "date_from": date(2026, 5, 12),
             "date_to": date(2026, 5, 20),
@@ -214,3 +207,72 @@ class Milestone3SalesAndProfitabilityServiceTests(TestCase):
         prof = get_profitability_analytics(empty_filters)
         self.assertFalse(prof["has_data"])
         self.assertEqual(prof["kpis"]["gross_margin_pct"], Decimal("0.00"))
+
+
+class Milestone4OperationalServicesTests(TestCase):
+    """Tests Orders & Fulfilment, Products & Categories, and Inventory Intelligence services."""
+
+    def setUp(self):
+        self.cat_periph = Category.objects.create(name="Peripherals", slug="peripherals")
+        self.supplier = Supplier.objects.create(
+            name="KeyTech", lead_time_days=5, reliability_score=Decimal("98.50")
+        )
+        self.keyboard = Product.objects.create(
+            sku="SKU-KEY-10",
+            name="Tactile Keyboard",
+            category=self.cat_periph,
+            supplier=self.supplier,
+            unit_cost=Decimal("50.00"),
+            selling_price=Decimal("120.00"),
+        )
+        InventoryRecord.objects.create(
+            product=self.keyboard,
+            quantity_on_hand=12,
+            reorder_point=10,
+            safety_stock=4,
+        )
+        self.vip_customer = Customer.objects.create(
+            customer_code="CUST-M4-VIP",
+            full_name="Ananya Menon",
+            email="ananya@example.com",
+            region="South",
+            segment=Customer.Segment.VIP,
+        )
+
+        # Create order for 3 units -> stock drops 12 -> 9 (now <= reorder_point 10!)
+        ordered_at = timezone.now() - timedelta(hours=18)
+        order = create_order_with_items(
+            order_number="ORD-M4-001",
+            customer=self.vip_customer,
+            line_items=[{"product": self.keyboard, "quantity": 3}],
+            ordered_at=ordered_at,
+        )
+        transition_order_status(order, Order.Status.DELIVERED)
+
+    def test_orders_fulfilment_analytics_non_pii_and_sla(self):
+        data = get_orders_fulfilment_analytics({"segment": "VIP"})
+        self.assertEqual(data["kpis"]["total_orders"], 1)
+        self.assertEqual(data["kpis"]["delivered_count"], 1)
+        self.assertEqual(data["kpis"]["backlog_count"], 0)
+        self.assertGreaterEqual(data["kpis"]["avg_delivery_hours"], 17.9)
+
+        self.assertEqual(len(data["order_ledger"]), 1)
+        row = data["order_ledger"][0]
+        self.assertEqual(row["order_number"], "ORD-M4-001")
+        self.assertEqual(row["order_value"], Decimal("360.00"))
+        self.assertNotIn("full_name", row)
+        self.assertNotIn("email", row)
+
+    def test_products_categories_and_inventory_intelligence_analytics(self):
+        prod_data = get_products_categories_analytics({"category": "peripherals"})
+        self.assertEqual(prod_data["kpis"]["total_skus"], 1)
+        self.assertEqual(prod_data["kpis"]["total_revenue"], Decimal("360.00"))
+        self.assertEqual(prod_data["catalog_rows"][0]["lead_time_days"], 5)
+
+        inv_data = get_inventory_intelligence_analytics({"stock_status": "LOW"})
+        self.assertEqual(inv_data["kpis"]["tracked_skus"], 1)
+        self.assertEqual(inv_data["kpis"]["total_units_on_hand"], 9)
+        self.assertEqual(inv_data["kpis"]["total_stock_value"], Decimal("450.00"))
+        self.assertEqual(inv_data["kpis"]["low_stock_count"], 1)
+        self.assertEqual(inv_data["inventory_rows"][0]["deficit"], 1)
+        self.assertEqual(inv_data["recent_movements"][0]["quantity_delta"], -3)
